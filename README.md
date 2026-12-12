@@ -170,5 +170,12 @@ Reglas de datos que fijan los tests:
 - Editar un ingreso variable ajusta el total **por la diferencia**.
 - Editar el monto de un **fijo ya aplicado este mes** no toca el total: el monto nuevo rige desde el mes que viene.
 - Cada fijo se aplica **una sola vez por mes**, aunque el cierre corra varias veces.
-- Los ahorros en dólares nunca se descuentan del total en pesos.
+- Los ahorros en dólares nunca se descuentan del total en pesos: la cotización de la API puede no
+  coincidir con la que consiguió el usuario, así que la app no hace esa conversión.
+- Los **meses cerrados no se tocan**: solo se pueden editar o borrar movimientos del mes en curso
+  (cambiar la categoría de un gasto sí se permite, porque no mueve plata). Un ingreso variable no
+  puede pasarse a otro mes ni a una fecha futura.
+
+Fuera de alcance: si la app no se abre durante uno o más meses completos se considera abandono. Al
+volver se aplican los fijos del mes actual, no los de los meses que no se abrió.
 

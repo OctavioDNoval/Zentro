@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { Trash2, AlertCircle } from 'lucide-react'
-import { actualizarIngresoEfimero } from '../db/movimientos.js'
+import { actualizarIngresoEfimero, hoyStr } from '../db/movimientos.js'
 import Modal from './Modal.jsx'
 import MontoInput from './MontoInput.jsx'
 import { esMontoValido, parseMonto, formatearMontoInput } from '../db/moneda.js'
@@ -93,6 +93,7 @@ function IngresoEfimeroEditModal({ isOpen, onClose, ingreso, onSaved }) {
           className={inputClass}
           style={{ borderColor: 'var(--color-border)', background: 'var(--color-bg-secondary)', color: 'var(--color-text)', opacity: saving ? 0.6 : 1 }} />
         <input type="date" value={fecha} onChange={(e) => setFecha(e.target.value)}
+          min={`${hoyStr().slice(0, 7)}-01`} max={hoyStr()}
           disabled={saving}
           className={inputClass}
           style={{ borderColor: 'var(--color-border)', background: 'var(--color-bg-secondary)', color: 'var(--color-text)', opacity: saving ? 0.6 : 1 }} />

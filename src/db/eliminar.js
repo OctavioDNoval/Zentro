@@ -3,6 +3,7 @@ import { actualizarTotal } from './estado-cuenta.js'
 import { formatearARSCompacto, formatearMonto } from './moneda.js'
 import { confirmarEliminar } from '../utils/confirmar.js'
 import { snapshotGastoDelMes, borrarGastoFijo } from './gastos-fijos.js'
+import { validarEditable } from './movimientos.js'
 
 // Cada función pide confirmación, borra y ajusta el total en mano.
 // Devuelve true si se eliminó. La usan tanto los modales como deslizar para borrar.
@@ -11,6 +12,7 @@ const mesActual = () => `${new Date().getFullYear()}-${String(new Date().getMont
 const numero = (n) => (Number.isFinite(Number(n)) ? Number(n) : 0)
 
 export async function eliminarGastoDiario(gasto) {
+  validarEditable(gasto)
   const ok = await confirmarEliminar({ tipo: 'gasto', nombre: gasto.concepto, monto: formatearARSCompacto(gasto.monto), detalle: 'El monto vuelve a tu total en mano.' })
   if (!ok) return false
   const monto = numero(gasto.monto)
@@ -31,6 +33,7 @@ export async function eliminarGastoFijo(gasto) {
 }
 
 export async function eliminarIngresoEfimero(ingreso) {
+  validarEditable(ingreso)
   const ok = await confirmarEliminar({ tipo: 'ingreso', nombre: ingreso.nombre, monto: formatearARSCompacto(ingreso.monto), detalle: 'El monto se descuenta de tu total en mano.' })
   if (!ok) return false
   const monto = numero(ingreso.monto)

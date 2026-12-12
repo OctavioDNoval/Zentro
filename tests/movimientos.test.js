@@ -114,3 +114,26 @@ describe('ahorros', () => {
     expect(await totalEnMano()).toBe(esperado)
   })
 })
+
+describe('meses cerrados: no se tocan', () => {
+  it('no se puede mover un ingreso variable a un mes cerrado ni a una fecha futura', async () => {
+    const id = await crearIngresoEfimero({ nombre: 'Venta', monto: 20000 })
+    const ingreso = await db.ingresos_efimeros.get(id)
+    await expect(actualizarIngresoEfimero(ingreso, { nombre: 'Venta', monto: 20000, fecha: '2026-11-30' })).rejects.toThrow(/este mes/)
+    await expect(actualizarIngresoEfimero(ingreso, { nombre: 'Venta', monto: 20000, fecha: '2026-12-13' })).rejects.toThrow(/futura/)
+    expect((await db.ingresos_efimeros.get(id)).fecha).toBe('2026-12-12')
+    expect(await totalEnMano()).toBe(120000)
+  })
+
+  it('no se puede editar un ingreso variable de un mes cerrado', async () => {
+    const id = await db.ingresos_efimeros.add({ nombre: 'Vieja', monto: 1000, fecha: '2026-11-20' })
+    await expect(actualizarIngresoEfimero(await db.ingresos_efimeros.get(id), { nombre: 'Vieja', monto: 5000, fecha: '2026-12-01' })).rejects.toThrow(/mes ya cerrado/)
+    expect(await totalEnMano()).toBe(100000)
+  })
+
+  it('cambiar la categoría de un gasto viejo sí se permite (no mueve plata)', async () => {
+    const id = await db.gastos_diarios.add({ concepto: 'Viejo', monto: 1000, categoriaId: 1, fecha: '2026-11-20' })
+    await cambiarCategoriaGasto(id, 5)
+    expect((await db.gastos_diarios.get(id)).categoriaId).toBe(5)
+  })
+})

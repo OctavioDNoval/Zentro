@@ -11,7 +11,7 @@ vi.mock('../src/utils/confirmar.js', () => ({ confirmarEliminar: vi.fn() }))
 beforeEach(async () => {
   fijarFecha('2026-12-12')
   await prepararCuenta({ total: 100000, mesFijosAplicado: '2026-12' })
-  vi.mocked(confirmarEliminar).mockResolvedValue(true)
+  vi.mocked(confirmarEliminar).mockReset().mockResolvedValue(true)
 })
 
 describe('eliminar', () => {
@@ -61,5 +61,21 @@ describe('eliminar', () => {
     expect(await totalEnMano()).toBe(70000)
     await eliminarAhorro(await db.ahorros.get(a))
     expect(await totalEnMano()).toBe(100000)
+  })
+})
+
+describe('eliminar: meses cerrados', () => {
+  it('no se puede borrar un gasto diario de un mes cerrado (ni se pide confirmación)', async () => {
+    const id = await db.gastos_diarios.add({ concepto: 'Viejo', monto: 1000, categoriaId: 1, fecha: '2026-11-30' })
+    await expect(eliminarGastoDiario(await db.gastos_diarios.get(id))).rejects.toThrow(/mes ya cerrado/)
+    expect(confirmarEliminar).not.toHaveBeenCalled()
+    expect(await db.gastos_diarios.count()).toBe(1)
+    expect(await totalEnMano()).toBe(100000)
+  })
+
+  it('no se puede borrar un ingreso variable de un mes cerrado', async () => {
+    const id = await db.ingresos_efimeros.add({ nombre: 'Vieja', monto: 1000, fecha: '2026-11-30' })
+    await expect(eliminarIngresoEfimero(await db.ingresos_efimeros.get(id))).rejects.toThrow(/mes ya cerrado/)
+    expect(await db.ingresos_efimeros.count()).toBe(1)
   })
 })

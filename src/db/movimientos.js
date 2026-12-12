@@ -10,6 +10,17 @@ export const hoyStr = () => {
 }
 export const mesActualStr = () => hoyStr().slice(0, 7)
 const ahoraISO = () => new Date().toISOString()
+
+// Los meses ya cerrados no se tocan: su reporte ya se guardó. Solo se pueden
+// editar o borrar movimientos del mes en curso, con fecha hasta hoy.
+export const esDelMesEnCurso = (fecha) => String(fecha ?? '').slice(0, 7) === mesActualStr()
+export function validarFechaDelMes(fecha) {
+  const f = String(fecha ?? '').slice(0, 10)
+  if (!esDelMesEnCurso(f) || f > hoyStr()) throw new Error('La fecha tiene que ser de este mes y no puede ser futura')
+}
+export function validarEditable(mov) {
+  if (!esDelMesEnCurso(mov?.fecha)) throw new Error('Es de un mes ya cerrado: no se puede modificar')
+}
 const numero = (n) => (Number.isFinite(Number(n)) ? Number(n) : 0)
 
 async function moverTotal(delta) {
@@ -30,6 +41,7 @@ export function crearGastoDiario({ concepto, monto, categoriaId }) {
   })
 }
 
+// Cambiar la categoría no mueve plata, así que se permite en cualquier mes
 export function cambiarCategoriaGasto(gastoId, categoriaId) {
   return db.gastos_diarios.update(gastoId, { categoriaId: Number(categoriaId) })
 }
@@ -45,7 +57,9 @@ export function crearIngresoEfimero({ nombre, monto }) {
 }
 
 // Editar el monto ajusta el total en mano por la diferencia, al instante.
-export function actualizarIngresoEfimero(ingreso, { nombre, monto, fecha }) {
+export async function actualizarIngresoEfimero(ingreso, { nombre, monto, fecha }) {
+  validarEditable(ingreso)
+  validarFechaDelMes(fecha)
   return db.transaction('rw', db.ingresos_efimeros, db.estado_cuenta, async () => {
     await db.ingresos_efimeros.update(ingreso.id, { nombre, monto, fecha })
     await moverTotal(monto - numero(ingreso.monto))
