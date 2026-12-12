@@ -63,7 +63,8 @@ function SwipeToDelete({ children, onDelete, threshold = 80, rounded = true }) {
       if (dx < threshold) { setOffset(0); return }
       setOffset(MAX)
       await new Promise((r) => setTimeout(r, 200))
-      try { await onDeleteRef.current?.() } finally { setOffset(0) }
+      // Si no se puede borrar (p. ej. es de un mes ya cerrado) la fila vuelve a su lugar
+      try { await onDeleteRef.current?.() } catch (err) { console.error(err) } finally { setOffset(0) }
     }
 
     el.addEventListener('touchstart', onStart, { passive: true })

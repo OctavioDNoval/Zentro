@@ -1,6 +1,6 @@
 import { useState, useRef } from 'react'
 import { Trash2, AlertCircle } from 'lucide-react'
-import db from '../db/index.js'
+import { actualizarIngresoFijo } from '../db/movimientos.js'
 import Modal from './Modal.jsx'
 import MontoInput from './MontoInput.jsx'
 import { esMontoValido, parseMonto, formatearMontoInput } from '../db/moneda.js'
@@ -38,22 +38,9 @@ function IngresoFijoEditModal({ isOpen, onClose, ingreso, onSaved }) {
 
     setError('')
     try {
-      const newMonto = parseMonto(monto)
       setSaving(true)
       savingRef.current = true
-      // El monto nuevo rige desde el próximo mes: si ya se cobró este mes, lo
-      // sumado queda como está. Solo se actualiza el nombre del registro del mes.
-      await db.transaction('rw', db.ingresos_fijos, db.movimientos_fijos_mensuales, async () => {
-        await db.ingresos_fijos.update(ingreso.id, { nombre: nombreLimpiado, monto: newMonto, dia_cobro: dia })
-        if (!aplicadoEsteMes) return
-        const snapshot = await db.movimientos_fijos_mensuales
-          .where('mes').equals(mesActual)
-          .filter((item) => item.tipo === 'ingreso' && item.referenciaId === ingreso.id)
-          .first()
-        if (snapshot && snapshot.nombre !== nombreLimpiado) {
-          await db.movimientos_fijos_mensuales.update(snapshot.id, { nombre: nombreLimpiado })
-        }
-      })
+      await actualizarIngresoFijo(ingreso, { nombre: nombreLimpiado, monto: parseMonto(monto), diaCobro: dia })
       await onSaved?.()
       onClose()
     } catch (err) {

@@ -3,6 +3,7 @@ import { Trash2, AlertCircle } from 'lucide-react'
 import db from '../db/index.js'
 import Modal from './Modal.jsx'
 import { eliminarGastoDiario } from '../db/eliminar.js'
+import { cambiarCategoriaGasto } from '../db/movimientos.js'
 import { formatearFecha } from '../utils/fechas.js'
 
 function GastoEditModal({ isOpen, onClose, gasto, onSaved }) {
@@ -28,7 +29,7 @@ function GastoEditModal({ isOpen, onClose, gasto, onSaved }) {
     try {
       setSaving(true)
       savingRef.current = true
-      await db.gastos_diarios.update(gasto.id, { categoriaId: Number(categoriaId) })
+      await cambiarCategoriaGasto(gasto.id, categoriaId)
       await onSaved?.()
       onClose()
     } catch (err) {

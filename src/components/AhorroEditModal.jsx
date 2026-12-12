@@ -1,7 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { Trash2, AlertCircle } from 'lucide-react'
-import db from '../db/index.js'
-import { actualizarTotal } from '../db/estado-cuenta.js'
+import { actualizarAhorro } from '../db/movimientos.js'
 import Modal from './Modal.jsx'
 import MontoInput from './MontoInput.jsx'
 import { esMontoValido, parseMonto, formatearMontoInput } from '../db/moneda.js'
@@ -43,24 +42,9 @@ function AhorroEditModal({ isOpen, onClose, ahorro, onSaved }) {
 
     setError('')
     try {
-      const oldMonto = Number.isFinite(Number(ahorro.monto)) ? Number(ahorro.monto) : 0
-      const oldDescontado = ahorro.descontadoDeTotal || false
-      const newMonto = parseMonto(monto)
-      const esARS = moneda === 'ARS'
-      const newDescuenta = esARS && descontarDelTotal
-
       setSaving(true)
       savingRef.current = true
-      await db.ahorros.update(ahorro.id, { nombre: nombreLimpiado, monto: newMonto, moneda, descontadoDeTotal: newDescuenta, updatedAt: new Date().toISOString() })
-
-      if (oldDescontado && newDescuenta) {
-        const diff = newMonto - oldMonto
-        if (diff !== 0) await actualizarTotal(-diff)
-      } else if (oldDescontado && !newDescuenta) {
-        await actualizarTotal(oldMonto)
-      } else if (!oldDescontado && newDescuenta) {
-        await actualizarTotal(-newMonto)
-      }
+      await actualizarAhorro(ahorro, { nombre: nombreLimpiado, monto: parseMonto(monto), moneda }, descontarDelTotal)
 
       await onSaved?.()
       onClose()
