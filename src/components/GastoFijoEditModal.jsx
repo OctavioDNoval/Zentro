@@ -147,7 +147,7 @@ function GastoFijoEditModal({ isOpen, onClose, gasto, onSaved }) {
         )}
         {yaDescontado && (
           <p className="text-[11px] px-1" style={{ color: 'var(--color-text-tertiary)' }}>
-            Ya se descontó este mes: si cambiás el monto, la diferencia se ajusta en tu total en mano.
+            Ya se descontó este mes: si cambiás el monto, el nuevo valor se descuenta a partir del mes que viene. Tu total en mano no cambia.
           </p>
         )}
         {tipo === 'cuotas' && Number(totalCuotas) > 0 && Number(totalCuotas) <= (Number(gasto.cuotas_pagadas) || 0) && (

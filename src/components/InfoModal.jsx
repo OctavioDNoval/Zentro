@@ -34,6 +34,7 @@ const pasos = [
     puntos: [
       'Fijos (sueldo, mesada): se suman solos a tu total al empezar cada mes.',
       'Al cargar uno nuevo podés elegir sumarlo ya este mes.',
+      'Si editás el monto de uno que ya se sumó este mes, el nuevo valor rige desde el mes que viene.',
       'Variables (freelance, ventas): se suman al instante y se agrupan por día.',
     ],
   },
@@ -44,6 +45,7 @@ const pasos = [
       'Diarios: cargalos con una categoría y se descuentan al instante. Podés buscarlos por nombre o categoría.',
       'Fijos: suscripciones, servicios y cuotas, en pesos o dólares (se convierten al blue).',
       'Los fijos se descuentan solos al empezar cada mes (o al cargarlos, si elegís descontarlos ya). Las cuotas avanzan y se terminan solas.',
+      'Si editás el monto de un fijo que ya se descontó este mes, el nuevo valor se descuenta recién el mes que viene.',
     ],
   },
   {

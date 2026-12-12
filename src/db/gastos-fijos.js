@@ -54,14 +54,11 @@ export async function crearGastoFijo({ nombre, monto, moneda, tipo, totalCuotas 
   })
 }
 
-// Edita un gasto fijo. Si ya se descontó este mes y cambia el monto o la moneda,
-// se ajusta el total en mano por la diferencia (igual que con los ingresos fijos).
+// Edita un gasto fijo. Los cambios de monto o moneda rigen desde el próximo
+// mes: si ya se descontó este mes, lo descontado queda como está (no se toca el
+// total en mano ni el registro del mes). Solo se actualiza el nombre del registro.
 export async function actualizarGastoFijo(gasto, { nombre, monto, moneda, tipo, totalCuotas }) {
   const snapshot = await snapshotGastoDelMes(gasto.id)
-  let cotizacion = 1
-  if (snapshot && moneda === 'USD') {
-    cotizacion = snapshot.moneda === 'USD' && snapshot.cotizacion ? snapshot.cotizacion : await cotizacionPara('USD')
-  }
 
   const data = { nombre, monto, moneda, tipo }
   if (tipo === 'cuotas') {
@@ -76,13 +73,11 @@ export async function actualizarGastoFijo(gasto, { nombre, monto, moneda, tipo, 
     data.activo = 1
   }
 
-  await db.transaction('rw', db.gastos_fijos, db.movimientos_fijos_mensuales, db.estado_cuenta, async () => {
+  await db.transaction('rw', db.gastos_fijos, db.movimientos_fijos_mensuales, async () => {
     await db.gastos_fijos.update(gasto.id, data)
-    if (!snapshot) return
-    const nuevoArs = convertirARS(monto, moneda, cotizacion)
-    const diff = nuevoArs - (Number(snapshot.monto_ars) || 0)
-    await db.movimientos_fijos_mensuales.update(snapshot.id, { nombre, monto, moneda, monto_ars: nuevoArs, cotizacion })
-    if (diff !== 0) await moverTotal(-diff)
+    if (snapshot && snapshot.nombre !== nombre) {
+      await db.movimientos_fijos_mensuales.update(snapshot.id, { nombre })
+    }
   })
 
   return { terminado: data.activo === 0 }
