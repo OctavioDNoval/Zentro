@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { Plus, Check, AlertCircle } from 'lucide-react'
 import db from '../db/index.js'
-import { actualizarTotal } from '../db/estado-cuenta.js'
+import { crearGastoDiario } from '../db/movimientos.js'
 import { esMontoValido, parseMonto, formatearMontoInput } from '../db/moneda.js'
 import { useSugerenciasMonto } from '../hooks/useSugerenciasMonto.js'
 import Modal from './Modal.jsx'
@@ -59,12 +59,9 @@ function GastoDiarioModal({ isOpen, onClose, onSaved }) {
 
     setError('')
     try {
-      const montoNum = parseMonto(monto)
-      const hoy = new Date(); const fechaStr = `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}-${String(hoy.getDate()).padStart(2, '0')}`
       setSaving(true)
       savingRef.current = true
-      await db.gastos_diarios.add({ concepto: conceptoLimpiado, monto: montoNum, categoriaId: Number(categoriaId), fecha: fechaStr, createdAt: new Date().toISOString() })
-      await actualizarTotal(-montoNum)
+      await crearGastoDiario({ concepto: conceptoLimpiado, monto: parseMonto(monto), categoriaId })
       onSaved?.()
       timerRef.current = setTimeout(() => {
         timerRef.current = null

@@ -1,7 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { Plus, Check, AlertCircle } from 'lucide-react'
-import db from '../db/index.js'
-import { actualizarTotal } from '../db/estado-cuenta.js'
+import { crearAhorro } from '../db/movimientos.js'
 import { esMontoValido, parseMonto } from '../db/moneda.js'
 import Modal from './Modal.jsx'
 import MontoInput from './MontoInput.jsx'
@@ -51,12 +50,9 @@ function AhorroModal({ isOpen, onClose, onSaved }) {
 
     setError('')
     try {
-      const montoNum = parseMonto(monto)
-      const descuenta = moneda === 'ARS' && descontarDelTotal
       setSaving(true)
       savingRef.current = true
-      await db.ahorros.add({ nombre: nombreLimpiado, monto: montoNum, moneda, descontadoDeTotal: descuenta, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() })
-      if (descuenta) await actualizarTotal(-montoNum)
+      await crearAhorro({ nombre: nombreLimpiado, monto: parseMonto(monto), moneda }, descontarDelTotal)
       onSaved?.()
       timerRef.current = setTimeout(() => {
         timerRef.current = null

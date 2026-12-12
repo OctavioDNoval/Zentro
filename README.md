@@ -62,6 +62,9 @@ src/
     seed.js                     ← Categorías + estado inicial
     ciclo-mensual.js            ← Cierre de mes automático
     estado-cuenta.js            ← Actualización centralizada del total
+    movimientos.js              ← Altas/ediciones que mueven el total (gastos, ingresos, ahorros)
+    gastos-fijos.js             ← Alta, edición y borrado de gastos fijos
+    eliminar.js                 ← Borrados con confirmación y ajuste del total
     moneda.js                   ← Cotizaciones, conversión y formateo
     exportImport.js             ← Backup / restauración JSON
   App.jsx                       ← Splash + dark mode + rutas
@@ -141,4 +144,31 @@ npm run dev      # Desarrollo
 npm run build    # Build producción
 npm run preview  # Preview del build
 npm run lint     # ESLint
+npm test         # Tests (una vez)
+npm run test:watch  # Tests en modo watch
 ```
+
+## Tests
+
+Vitest + fake-indexeddb (la base Dexie corre en memoria) + Testing Library. Están en `tests/` y
+corren solos en GitHub Actions en cada push y PR.
+
+| Archivo | Qué cubre |
+|---|---|
+| `moneda.test.js` | Leer y formatear montos (`$1.500,75`), conversión USD → ARS |
+| `fechas.test.js` | Etiquetas Hoy/Ayer, agrupado por día, fechas sin corrimiento de zona horaria |
+| `sugerencias.test.js` | Montos sugeridos según el concepto |
+| `movimientos.test.js` | Gastos diarios, ingresos variables y fijos, ahorros: cómo mueven el total en mano |
+| `gastos-fijos.test.js` | Alta (con y sin descontar ahora, USD, cuotas), edición y borrado de gastos fijos |
+| `ciclo-mensual.test.js` | Cierre de mes: aplicar fijos una sola vez, cuotas, reportes, sin cotización |
+| `eliminar.test.js` | Borrar cada tipo de movimiento devuelve o descuenta lo correcto |
+| `MontoInput.test.jsx` | El campo de monto mientras se escribe y se borra |
+
+Reglas de datos que fijan los tests:
+
+- Lo que se carga o borra mueve el total en mano **al instante**.
+- Editar un ingreso variable ajusta el total **por la diferencia**.
+- Editar el monto de un **fijo ya aplicado este mes** no toca el total: el monto nuevo rige desde el mes que viene.
+- Cada fijo se aplica **una sola vez por mes**, aunque el cierre corra varias veces.
+- Los ahorros en dólares nunca se descuentan del total en pesos.
+
