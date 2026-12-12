@@ -39,48 +39,19 @@ function IngresoFijoEditModal({ isOpen, onClose, ingreso, onSaved }) {
     setError('')
     try {
       const newMonto = parseMonto(monto)
-      const oldMonto = Number.isFinite(Number(ingreso.monto)) ? Number(ingreso.monto) : 0
       setSaving(true)
       savingRef.current = true
-      await db.transaction('rw', db.ingresos_fijos, db.movimientos_fijos_mensuales, db.estado_cuenta, async () => {
+      // El monto nuevo rige desde el próximo mes: si ya se cobró este mes, lo
+      // sumado queda como está. Solo se actualiza el nombre del registro del mes.
+      await db.transaction('rw', db.ingresos_fijos, db.movimientos_fijos_mensuales, async () => {
         await db.ingresos_fijos.update(ingreso.id, { nombre: nombreLimpiado, monto: newMonto, dia_cobro: dia })
-
         if (!aplicadoEsteMes) return
-
-        const diff = newMonto - oldMonto
-        if (diff !== 0) {
-          const estado = await db.estado_cuenta.get(1)
-          const actual = Number.isFinite(estado?.total_en_mano) ? estado.total_en_mano : 0
-          await db.estado_cuenta.update(1, {
-            total_en_mano: actual + diff,
-            updatedAt: new Date().toISOString(),
-          })
-        }
-
         const snapshot = await db.movimientos_fijos_mensuales
           .where('mes').equals(mesActual)
           .filter((item) => item.tipo === 'ingreso' && item.referenciaId === ingreso.id)
           .first()
-
-        const data = {
-          mes: mesActual,
-          tipo: 'ingreso',
-          referenciaId: ingreso.id,
-          nombre: nombreLimpiado,
-          monto: newMonto,
-          moneda: 'ARS',
-          monto_ars: newMonto,
-          cotizacion: 1,
-        }
-
-        if (snapshot) {
-          await db.movimientos_fijos_mensuales.update(snapshot.id, data)
-        } else {
-          await db.movimientos_fijos_mensuales.add({
-            ...data,
-            origen: 'edicion',
-            createdAt: new Date().toISOString(),
-          })
+        if (snapshot && snapshot.nombre !== nombreLimpiado) {
+          await db.movimientos_fijos_mensuales.update(snapshot.id, { nombre: nombreLimpiado })
         }
       })
       await onSaved?.()
@@ -135,6 +106,11 @@ function IngresoFijoEditModal({ isOpen, onClose, ingreso, onSaved }) {
             className={inputClass}
             style={{ borderColor: 'var(--color-border)', background: 'var(--color-bg-secondary)', color: 'var(--color-text)', opacity: saving ? 0.6 : 1 }} />
         </div>
+        {aplicadoEsteMes && (
+          <p className="text-[11px] px-1" style={{ color: 'var(--color-text-tertiary)' }}>
+            Ya se sumó este mes: si cambiás el monto, el nuevo valor se suma a partir del mes que viene. Tu total en mano no cambia.
+          </p>
+        )}
         {error && (
           <div className="flex items-center gap-2 text-xs rounded-xl px-4 py-2.5" style={{ background: 'var(--color-negative-light)', color: 'var(--color-negative)' }}>
             <AlertCircle size={14} /> {error}
