@@ -1,4 +1,5 @@
 import db from './index.js'
+import { registrarEvento } from './estado-cuenta.js'
 
 export async function exportarDatos() {
   const data = {}
@@ -59,4 +60,5 @@ export async function importarDatos(file) {
       }
     }
   })
+  await registrarEvento(`Importaste un respaldo del ${String(payload.exportedAt || '').slice(0, 10) || 'archivo'}`)
 }

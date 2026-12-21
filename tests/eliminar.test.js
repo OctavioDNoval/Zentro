@@ -79,3 +79,23 @@ describe('eliminar: meses cerrados', () => {
     expect(await db.ingresos_efimeros.count()).toBe(1)
   })
 })
+
+describe('eliminar fijos ya aplicados', () => {
+  it('ingreso fijo editado y después borrado: descuenta lo que realmente se sumó', async () => {
+    const { actualizarIngresoFijo } = await import('../src/db/movimientos.js')
+    const id = await crearIngresoFijo({ nombre: 'Sueldo', monto: 600000, diaCobro: 1 }, true)
+    await actualizarIngresoFijo(await db.ingresos_fijos.get(id), { nombre: 'Sueldo', monto: 700000, diaCobro: 1 })
+    await eliminarIngresoFijo(await db.ingresos_fijos.get(id))
+    expect(await totalEnMano()).toBe(100000)
+  })
+
+  it('el aviso al borrar un fijo ya aplicado sugiere editarlo', async () => {
+    await crearGastoFijo({ nombre: 'Gimnasio', monto: 59000, moneda: 'ARS', tipo: 'suscripcion' }, true)
+    vi.mocked(confirmarEliminar).mockResolvedValue(false)
+    await eliminarGastoFijo((await db.gastos_fijos.toArray())[0])
+    const { detalle } = vi.mocked(confirmarEliminar).mock.calls[0][0]
+    expect(detalle).toMatch(/\$59\.000 vuelven a tu total/)
+    expect(detalle).toMatch(/editalo/)
+    expect(await totalEnMano()).toBe(41000)
+  })
+})

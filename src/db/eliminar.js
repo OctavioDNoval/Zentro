@@ -1,23 +1,31 @@
 import db from './index.js'
-import { actualizarTotal } from './estado-cuenta.js'
-import { formatearARSCompacto, formatearMonto } from './moneda.js'
+import { moverTotal, tablasTotal, $ } from './estado-cuenta.js'
+import { formatearMonto } from './moneda.js'
 import { confirmarEliminar } from '../utils/confirmar.js'
 import { snapshotGastoDelMes, borrarGastoFijo } from './gastos-fijos.js'
-import { validarEditable } from './movimientos.js'
+import { validarEditable, mesActualStr } from './movimientos.js'
 
-// Cada función pide confirmación, borra y ajusta el total en mano.
-// Devuelve true si se eliminó. La usan tanto los modales como deslizar para borrar.
+// Cada función pide confirmación, borra y ajusta el total en mano, todo en una
+// sola transacción. Devuelve true si se eliminó. La usan tanto los modales como
+// deslizar para borrar.
 
-const mesActual = () => `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`
 const numero = (n) => (Number.isFinite(Number(n)) ? Number(n) : 0)
+
+function snapshotIngresoDelMes(ingresoId) {
+  return db.movimientos_fijos_mensuales
+    .where('mes').equals(mesActualStr())
+    .filter((m) => m.tipo === 'ingreso' && m.referenciaId === ingresoId)
+    .first()
+}
 
 export async function eliminarGastoDiario(gasto) {
   validarEditable(gasto)
-  const ok = await confirmarEliminar({ tipo: 'gasto', nombre: gasto.concepto, monto: formatearARSCompacto(gasto.monto), detalle: 'El monto vuelve a tu total en mano.' })
+  const ok = await confirmarEliminar({ tipo: 'gasto', nombre: gasto.concepto, monto: $(gasto.monto), detalle: 'El monto vuelve a tu total en mano.' })
   if (!ok) return false
-  const monto = numero(gasto.monto)
-  await db.gastos_diarios.delete(gasto.id)
-  if (monto > 0) await actualizarTotal(monto)
+  await db.transaction('rw', db.gastos_diarios, ...tablasTotal(), async () => {
+    await db.gastos_diarios.delete(gasto.id)
+    await moverTotal(numero(gasto.monto), `Borraste el gasto ${gasto.concepto}: vuelve al total`)
+  })
   return true
 }
 
@@ -25,7 +33,9 @@ export async function eliminarGastoFijo(gasto) {
   const snapshot = await snapshotGastoDelMes(gasto.id)
   const ok = await confirmarEliminar({
     tipo: 'gasto fijo', nombre: gasto.nombre, monto: formatearMonto(gasto.monto, gasto.moneda),
-    detalle: snapshot ? `Como ya se descontó este mes, ${formatearARSCompacto(Math.round(snapshot.monto_ars))} vuelven a tu total en mano.` : undefined,
+    detalle: snapshot
+      ? `Ya se descontó este mes: si lo borrás, ${$(snapshot.monto_ars)} vuelven a tu total en mano. Si solo cambió el precio, no lo borres: editalo y el precio nuevo rige desde el mes que viene.`
+      : undefined,
   })
   if (!ok) return false
   await borrarGastoFijo(gasto)
@@ -34,36 +44,32 @@ export async function eliminarGastoFijo(gasto) {
 
 export async function eliminarIngresoEfimero(ingreso) {
   validarEditable(ingreso)
-  const ok = await confirmarEliminar({ tipo: 'ingreso', nombre: ingreso.nombre, monto: formatearARSCompacto(ingreso.monto), detalle: 'El monto se descuenta de tu total en mano.' })
+  const ok = await confirmarEliminar({ tipo: 'ingreso', nombre: ingreso.nombre, monto: $(ingreso.monto), detalle: 'El monto se descuenta de tu total en mano.' })
   if (!ok) return false
-  const monto = numero(ingreso.monto)
-  await db.ingresos_efimeros.delete(ingreso.id)
-  if (monto > 0) await actualizarTotal(-monto)
+  await db.transaction('rw', db.ingresos_efimeros, ...tablasTotal(), async () => {
+    await db.ingresos_efimeros.delete(ingreso.id)
+    await moverTotal(-numero(ingreso.monto), `Borraste el ingreso ${ingreso.nombre}: sale del total`)
+  })
   return true
 }
 
+// Si ya se cobró este mes, se descuenta lo que realmente se sumó (el registro
+// del mes), que puede diferir del monto actual si después se editó.
 export async function eliminarIngresoFijo(ingreso) {
-  const mes = mesActual()
-  const aplicadoEsteMes = ingreso.mes_aplicado === mes
+  const snapshot = await snapshotIngresoDelMes(ingreso.id)
+  const cobrado = snapshot ? numero(snapshot.monto_ars) : 0
   const ok = await confirmarEliminar({
-    tipo: 'ingreso fijo', nombre: ingreso.nombre, monto: formatearARSCompacto(ingreso.monto),
-    detalle: aplicadoEsteMes ? 'Como ya se cobró este mes, el monto se descuenta de tu total en mano.' : undefined,
+    tipo: 'ingreso fijo', nombre: ingreso.nombre, monto: $(ingreso.monto),
+    detalle: snapshot
+      ? `Ya se sumó este mes: si lo borrás, ${$(cobrado)} se descuentan de tu total en mano. Si solo cambió el monto, no lo borres: editalo y el monto nuevo rige desde el mes que viene.`
+      : undefined,
   })
   if (!ok) return false
-  const monto = numero(ingreso.monto)
-  await db.transaction('rw', db.ingresos_fijos, db.movimientos_fijos_mensuales, db.estado_cuenta, async () => {
+  await db.transaction('rw', db.ingresos_fijos, db.movimientos_fijos_mensuales, ...tablasTotal(), async () => {
     await db.ingresos_fijos.delete(ingreso.id)
-    if (!aplicadoEsteMes) return
-    if (monto > 0) {
-      const estado = await db.estado_cuenta.get(1)
-      const actual = Number.isFinite(estado?.total_en_mano) ? estado.total_en_mano : 0
-      await db.estado_cuenta.update(1, { total_en_mano: actual - monto, updatedAt: new Date().toISOString() })
-    }
-    const snapshot = await db.movimientos_fijos_mensuales
-      .where('mes').equals(mes)
-      .filter((item) => item.tipo === 'ingreso' && item.referenciaId === ingreso.id)
-      .first()
-    if (snapshot) await db.movimientos_fijos_mensuales.delete(snapshot.id)
+    if (!snapshot) return
+    await db.movimientos_fijos_mensuales.delete(snapshot.id)
+    await moverTotal(-cobrado, `Borraste el ingreso fijo ${ingreso.nombre}: sale lo sumado este mes`)
   })
   return true
 }
@@ -71,8 +77,9 @@ export async function eliminarIngresoFijo(ingreso) {
 export async function eliminarAhorro(ahorro) {
   const ok = await confirmarEliminar({ tipo: 'ahorro', nombre: ahorro.nombre, monto: formatearMonto(ahorro.monto, ahorro.moneda), detalle: ahorro.descontadoDeTotal ? 'El monto vuelve a tu total en mano.' : undefined })
   if (!ok) return false
-  const monto = numero(ahorro.monto)
-  await db.ahorros.delete(ahorro.id)
-  if (ahorro.descontadoDeTotal && monto > 0) await actualizarTotal(monto)
+  await db.transaction('rw', db.ahorros, ...tablasTotal(), async () => {
+    await db.ahorros.delete(ahorro.id)
+    if (ahorro.descontadoDeTotal) await moverTotal(numero(ahorro.monto), `Borraste el ahorro ${ahorro.nombre}: vuelve al total`)
+  })
   return true
 }

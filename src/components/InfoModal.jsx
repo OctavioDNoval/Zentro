@@ -45,7 +45,9 @@ const pasos = [
       'Diarios: cargalos con una categoría y se descuentan al instante. Podés buscarlos por nombre o categoría.',
       'Fijos: suscripciones, servicios y cuotas, en pesos o dólares (se convierten al blue).',
       'Los fijos se descuentan solos al empezar cada mes (o al cargarlos, si elegís descontarlos ya). Las cuotas avanzan y se terminan solas.',
-      'Si editás el monto de un fijo que ya se descontó este mes, el nuevo valor se descuenta recién el mes que viene.',
+      'Si editás el monto de un fijo que ya se descontó este mes, el nuevo valor se descuenta recién el mes que viene. Si cambió el precio, editalo: no lo borres y lo vuelvas a crear.',
+      'Un fijo "Pendiente" se descuenta el mes que viene. Si ya lo pagaste este mes, tocalo y elegí "Ya lo pagué este mes".',
+      'Abajo de la lista ves cuánto se descuenta al empezar el mes que viene. Los fijos en dólares muestran su equivalente en pesos.',
     ],
   },
   {
@@ -89,6 +91,7 @@ const pasos = [
     icon: ShieldCheck, color: '#16a34a',
     titulo: 'Tus datos',
     puntos: [
+      'En el Inicio, "Ver historial del total" muestra cada cambio de tu total en mano: qué lo movió, cuánto y en cuánto quedó.',
       'Desde el engranaje ⚙️ podés exportar un respaldo e importarlo en otro dispositivo.',
       'También podés cambiar entre modo claro y oscuro.',
       'Podés instalar Zentro en tu celular para abrirla como una app más.',

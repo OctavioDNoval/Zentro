@@ -1,4 +1,5 @@
 import db from './index.js'
+import { moverTotal, tablasTotal, $ } from './estado-cuenta.js'
 
 // Altas y ediciones que mueven el total en mano. Cada función hace todo en una
 // sola transacción: o se guarda el movimiento y se ajusta el total, o nada.
@@ -23,20 +24,12 @@ export function validarEditable(mov) {
 }
 const numero = (n) => (Number.isFinite(Number(n)) ? Number(n) : 0)
 
-async function moverTotal(delta) {
-  if (!Number.isFinite(delta)) throw new Error('Monto inválido')
-  if (delta === 0) return
-  const estado = await db.estado_cuenta.get(1)
-  const actual = Number.isFinite(estado?.total_en_mano) ? estado.total_en_mano : 0
-  await db.estado_cuenta.update(1, { total_en_mano: actual + delta, updatedAt: ahoraISO() })
-}
-
 // ── Gastos diarios ──────────────────────────────────────────────────────────
 
 export function crearGastoDiario({ concepto, monto, categoriaId }) {
-  return db.transaction('rw', db.gastos_diarios, db.estado_cuenta, async () => {
+  return db.transaction('rw', db.gastos_diarios, ...tablasTotal(), async () => {
     const id = await db.gastos_diarios.add({ concepto, monto, categoriaId: Number(categoriaId), fecha: hoyStr(), createdAt: ahoraISO() })
-    await moverTotal(-monto)
+    await moverTotal(-monto, `Gasto: ${concepto}`)
     return id
   })
 }
@@ -49,9 +42,9 @@ export function cambiarCategoriaGasto(gastoId, categoriaId) {
 // ── Ingresos variables (únicos) ─────────────────────────────────────────────
 
 export function crearIngresoEfimero({ nombre, monto }) {
-  return db.transaction('rw', db.ingresos_efimeros, db.estado_cuenta, async () => {
+  return db.transaction('rw', db.ingresos_efimeros, ...tablasTotal(), async () => {
     const id = await db.ingresos_efimeros.add({ nombre, monto, fecha: hoyStr(), createdAt: ahoraISO() })
-    await moverTotal(monto)
+    await moverTotal(monto, `Ingreso: ${nombre}`)
     return id
   })
 }
@@ -60,9 +53,9 @@ export function crearIngresoEfimero({ nombre, monto }) {
 export async function actualizarIngresoEfimero(ingreso, { nombre, monto, fecha }) {
   validarEditable(ingreso)
   validarFechaDelMes(fecha)
-  return db.transaction('rw', db.ingresos_efimeros, db.estado_cuenta, async () => {
+  return db.transaction('rw', db.ingresos_efimeros, ...tablasTotal(), async () => {
     await db.ingresos_efimeros.update(ingreso.id, { nombre, monto, fecha })
-    await moverTotal(monto - numero(ingreso.monto))
+    await moverTotal(monto - numero(ingreso.monto), `Editaste el ingreso ${nombre}: de ${$(ingreso.monto)} a ${$(monto)}`)
   })
 }
 
@@ -70,12 +63,12 @@ export async function actualizarIngresoEfimero(ingreso, { nombre, monto, fecha }
 
 export function crearIngresoFijo({ nombre, monto, diaCobro }, sumarAhora) {
   const mes = mesActualStr()
-  return db.transaction('rw', db.ingresos_fijos, db.movimientos_fijos_mensuales, db.estado_cuenta, async () => {
+  return db.transaction('rw', db.ingresos_fijos, db.movimientos_fijos_mensuales, ...tablasTotal(), async () => {
     const id = await db.ingresos_fijos.add({
       nombre, monto, dia_cobro: diaCobro, activo: 1, mes_aplicado: sumarAhora ? mes : null, createdAt: ahoraISO(),
     })
     if (!sumarAhora) return id
-    await moverTotal(monto)
+    await moverTotal(monto, `Ingreso fijo: ${nombre} (sumado al cargarlo)`)
     await db.movimientos_fijos_mensuales.add({
       mes, tipo: 'ingreso', referenciaId: id, nombre, monto, moneda: 'ARS',
       monto_ars: monto, cotizacion: 1, origen: 'alta', createdAt: ahoraISO(),
@@ -106,9 +99,9 @@ export function actualizarIngresoFijo(ingreso, { nombre, monto, diaCobro }) {
 
 export function crearAhorro({ nombre, monto, moneda }, descontarDelTotal) {
   const descuenta = moneda === 'ARS' && Boolean(descontarDelTotal)
-  return db.transaction('rw', db.ahorros, db.estado_cuenta, async () => {
+  return db.transaction('rw', db.ahorros, ...tablasTotal(), async () => {
     const id = await db.ahorros.add({ nombre, monto, moneda, descontadoDeTotal: descuenta, createdAt: ahoraISO(), updatedAt: ahoraISO() })
-    if (descuenta) await moverTotal(-monto)
+    if (descuenta) await moverTotal(-monto, `Ahorro: ${nombre}`)
     return id
   })
 }
@@ -117,9 +110,10 @@ export function actualizarAhorro(ahorro, { nombre, monto, moneda }, descontarDel
   const antes = ahorro.descontadoDeTotal ? numero(ahorro.monto) : 0
   const descuenta = moneda === 'ARS' && Boolean(descontarDelTotal)
   const despues = descuenta ? monto : 0
-  return db.transaction('rw', db.ahorros, db.estado_cuenta, async () => {
+  return db.transaction('rw', db.ahorros, ...tablasTotal(), async () => {
     await db.ahorros.update(ahorro.id, { nombre, monto, moneda, descontadoDeTotal: descuenta, updatedAt: ahoraISO() })
     // Lo que estaba descontado vuelve y se descuenta lo nuevo
-    await moverTotal(antes - despues)
+    const detalle = !despues ? 'deja de descontarse del total' : !antes ? `se descuenta ${$(despues)}` : `de ${$(antes)} a ${$(despues)}`
+    await moverTotal(antes - despues, `Editaste el ahorro ${nombre}: ${detalle}`)
   })
 }

@@ -21,4 +21,9 @@ db.version(4).stores({
   movimientos_fijos_mensuales: '++id, mes, tipo, referenciaId',
 })
 
+// Historial de cada cambio del total en mano (ver estado-cuenta.js)
+db.version(5).stores({
+  historial_total: '++id, fecha',
+})
+
 export default db

@@ -1,8 +1,9 @@
 import { useState, useEffect, useCallback } from 'react'
-import { Tag, Search, X, TrendingDown } from 'lucide-react'
+import { Tag, Search, X, TrendingDown, CalendarClock } from 'lucide-react'
 import db from '../db/index.js'
 import { formatearMonto, formatearARSCompacto } from '../db/moneda.js'
 import { calcularReporte } from '../db/ciclo-mensual.js'
+import { equivalenteARS, proyeccionProximoMes } from '../db/gastos-fijos.js'
 import GastoDiarioModal from '../components/GastoDiarioModal.jsx'
 import GastoFijoModal from '../components/GastoFijoModal.jsx'
 import GastoEditModal from '../components/GastoEditModal.jsx'
@@ -22,7 +23,7 @@ const meses = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto'
 const etiquetaTipo = { suscripcion: 'Suscripción', servicio: 'Servicio', cuotas: 'Cuotas' }
 
 function Gastos() {
-  const [data, setData] = useState({ gastosDiarios: [], gastosFijos: [], categorias: [], descontados: new Set() })
+  const [data, setData] = useState({ gastosDiarios: [], gastosFijos: [], categorias: [], descontados: new Map(), cotizacion: null })
   const [loading, setLoading] = useState(true)
   const [busqueda, setBusqueda] = useState('')
   const [modalDiario, setModalDiario] = useState(false)
@@ -38,15 +39,17 @@ function Gastos() {
       const inicioStr = `${y}-${String(m + 1).padStart(2, '0')}-01`
       const finStr = m === 11 ? `${y + 1}-01-01` : `${y}-${String(m + 2).padStart(2, '0')}-01`
       const mes = inicioStr.slice(0, 7)
-      const [gastosDiarios, gastosFijos, categorias, movimientosMes, reporte] = await Promise.all([
+      const [gastosDiarios, gastosFijos, categorias, movimientosMes, reporte, blue] = await Promise.all([
         db.gastos_diarios.where('fecha').between(inicioStr, finStr, true, false).reverse().toArray(),
         db.gastos_fijos.where('activo').equals(1).toArray(),
         db.categorias.toArray(),
         db.movimientos_fijos_mensuales.where('mes').equals(mes).toArray(),
         calcularReporte(mes),
+        db.cotizaciones.get('blue'),
       ])
-      const descontados = new Set(movimientosMes.filter((m) => m.tipo === 'gasto').map((m) => m.referenciaId))
-      setData({ gastosDiarios, gastosFijos, categorias, descontados, totalFijos: reporte.total_gastos_fijos, totalDiarios: reporte.total_gastos_diarios })
+      // Fijos ya descontados este mes → cuánto se descontó en pesos
+      const descontados = new Map(movimientosMes.filter((m) => m.tipo === 'gasto').map((m) => [m.referenciaId, Number(m.monto_ars) || 0]))
+      setData({ gastosDiarios, gastosFijos, categorias, descontados, cotizacion: blue?.venta ?? null, totalFijos: reporte.total_gastos_fijos, totalDiarios: reporte.total_gastos_diarios })
     } catch (err) {
       console.error('Error cargando gastos:', err)
     } finally {
@@ -79,6 +82,8 @@ function Gastos() {
 
   const totalDiarios = data.totalDiarios ?? 0
   const mesActual = `${meses[new Date().getMonth()]} ${new Date().getFullYear()}`
+  const proximoMes = meses[(new Date().getMonth() + 1) % 12].toLowerCase()
+  const proyeccion = proyeccionProximoMes(data.gastosFijos, data.cotizacion)
 
   if (loading) return <SkeletonPagina />
 
@@ -100,6 +105,9 @@ function Gastos() {
           <ListaCard>
             {data.gastosFijos.map((g) => {
               const { color } = estiloTipo(g.tipo)
+              const enPesos = g.moneda === 'USD'
+                ? equivalenteARS(g, { descontadoArs: data.descontados.get(g.id), cotizacion: data.cotizacion })
+                : null
               return (
                 <SwipeToDelete key={g.id} rounded={false} onDelete={() => eliminarGastoFijo(g)}>
                 <FilaMovimiento onClick={() => setEditGastoFijo(g)}
@@ -120,12 +128,32 @@ function Gastos() {
                       <span className="text-[10px] font-medium tabular-nums" style={{ color: 'var(--color-text-tertiary)' }}>{g.cuotas_pagadas}/{g.total_cuotas}</span>
                     </div>
                   )}
-                  monto={<>−<AnimatedNumber value={g.monto} format={(v) => (g.moneda === 'USD' ? formatearMonto(v, 'USD') : formatearARSCompacto(v))} /></>}
+                  monto={
+                    <span className="flex flex-col items-end">
+                      <span>−<AnimatedNumber value={g.monto} format={(v) => (g.moneda === 'USD' ? formatearMonto(v, 'USD') : formatearARSCompacto(v))} /></span>
+                      {enPesos != null && (
+                        <span className="text-[10px] font-medium" style={{ color: 'var(--color-text-tertiary)' }}>≈ {formatearARSCompacto(Math.round(enPesos))}</span>
+                      )}
+                    </span>
+                  }
                   color="var(--color-negative)" />
                 </SwipeToDelete>
               )
             })}
           </ListaCard>
+        )}
+        {proyeccion.cantidad > 0 && (
+          <div className="flex items-start gap-2 mt-2 px-1">
+            <CalendarClock size={13} className="shrink-0 mt-px" style={{ color: 'var(--color-text-tertiary)' }} />
+            <p className="text-[11px] leading-snug" style={{ color: 'var(--color-text-tertiary)' }}>
+              El 1 de {proximoMes} se descuentan{' '}
+              <span className="font-bold tabular-nums" style={{ color: 'var(--color-text-secondary)' }}>
+                {proyeccion.enDolares ? '≈ ' : ''}{formatearARSCompacto(Math.round(proyeccion.total))}
+              </span>{' '}
+              ({proyeccion.cantidad} {proyeccion.cantidad === 1 ? 'gasto fijo' : 'gastos fijos'}{proyeccion.enDolares ? ', los dólares al blue de hoy' : ''}).
+              {proyeccion.sinCotizacion && ' Sin cotización del dólar no se pudieron sumar los gastos en USD.'}
+            </p>
+          </div>
         )}
       </section>
 

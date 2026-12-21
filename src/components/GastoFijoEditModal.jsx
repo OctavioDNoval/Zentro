@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
-import { Trash2, AlertCircle } from 'lucide-react'
-import { actualizarGastoFijo, snapshotGastoDelMes } from '../db/gastos-fijos.js'
+import { Trash2, AlertCircle, CheckCircle2 } from 'lucide-react'
+import { actualizarGastoFijo, snapshotGastoDelMes, descontarGastoFijoAhora } from '../db/gastos-fijos.js'
 import Modal from './Modal.jsx'
 import MontoInput from './MontoInput.jsx'
 import { esMontoValido, parseMonto, formatearMontoInput } from '../db/moneda.js'
@@ -16,12 +16,14 @@ function GastoFijoEditModal({ isOpen, onClose, gasto, onSaved }) {
   const [saving, setSaving] = useState(false)
   const savingRef = useRef(false)
 
-  const [yaDescontado, setYaDescontado] = useState(false)
+  // Estado "ya descontado este mes" del gasto abierto (null mientras se consulta)
+  const [descontadoDe, setDescontadoDe] = useState({ id: null, valor: null })
+  const yaDescontado = descontadoDe.id === gasto?.id ? descontadoDe.valor : null
 
   useEffect(() => {
     if (!isOpen || !gasto) return
     let cancelado = false
-    snapshotGastoDelMes(gasto.id).then((s) => { if (!cancelado) setYaDescontado(!!s) })
+    snapshotGastoDelMes(gasto.id).then((s) => { if (!cancelado) setDescontadoDe({ id: gasto.id, valor: !!s }) })
     return () => { cancelado = true }
   }, [isOpen, gasto])
 
@@ -75,6 +77,24 @@ function GastoFijoEditModal({ isOpen, onClose, gasto, onSaved }) {
     } catch (err) {
       console.error(err)
       setError(err.message || 'Error al actualizar')
+    } finally {
+      setSaving(false)
+      savingRef.current = false
+    }
+  }
+
+  const handlePagado = async () => {
+    if (!gasto || savingRef.current) return
+    setError('')
+    savingRef.current = true
+    setSaving(true)
+    try {
+      await descontarGastoFijoAhora(gasto)
+      await onSaved?.()
+      onClose()
+    } catch (err) {
+      console.error(err)
+      setError(err.message || 'Error al descontar')
     } finally {
       setSaving(false)
       savingRef.current = false
@@ -149,6 +169,18 @@ function GastoFijoEditModal({ isOpen, onClose, gasto, onSaved }) {
           <p className="text-[11px] px-1" style={{ color: 'var(--color-text-tertiary)' }}>
             Ya se descontó este mes: si cambiás el monto, el nuevo valor se descuenta a partir del mes que viene. Tu total en mano no cambia.
           </p>
+        )}
+        {yaDescontado === false && (
+          <div className="rounded-xl px-3 py-2.5 space-y-2" style={{ background: 'var(--color-bg-secondary)' }}>
+            <p className="text-[11px] leading-snug" style={{ color: 'var(--color-text-secondary)' }}>
+              Todavía no se descontó este mes: se descuenta solo al empezar el mes que viene. Si ya lo pagaste este mes, marcalo para descontarlo ahora.
+            </p>
+            <button type="button" onClick={handlePagado} disabled={saving}
+              className="w-full flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold cursor-pointer transition-all duration-200 active:scale-[0.98] disabled:cursor-default"
+              style={{ background: 'var(--color-surface)', color: 'var(--color-text)', border: '1px solid var(--color-border)', opacity: saving ? 0.6 : 1 }}>
+              <CheckCircle2 size={14} /> Ya lo pagué este mes{gasto.moneda === 'USD' ? ' (al blue de hoy)' : ''}
+            </button>
+          </div>
         )}
         {tipo === 'cuotas' && Number(totalCuotas) > 0 && Number(totalCuotas) <= (Number(gasto.cuotas_pagadas) || 0) && (
           <p className="text-[11px] px-1" style={{ color: 'var(--color-text-tertiary)' }}>
