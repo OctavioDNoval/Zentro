@@ -1,15 +1,17 @@
 import { useState, useEffect, useCallback } from 'react'
-import { ArrowDownRight, ArrowUpRight, Wallet, AlertTriangle, Eye, EyeOff } from 'lucide-react'
+import { ArrowDownRight, ArrowUpRight, Wallet, AlertTriangle, Eye, EyeOff, History, ChevronRight } from 'lucide-react'
 import db from '../db/index.js'
 import { calcularReporte } from '../db/ciclo-mensual.js'
 import AnimatedNumber from '../components/AnimatedNumber.jsx'
 import { SkeletonCard } from '../components/Skeleton.jsx'
+import HistorialTotalModal from '../components/HistorialTotalModal.jsx'
 
 const meses = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre']
 
 function Plantilla() {
   const [data, setData] = useState({ totalEnMano: 0, ingresosMes: 0, gastosMes: 0 })
   const [loading, setLoading] = useState(true)
+  const [historialAbierto, setHistorialAbierto] = useState(false)
   const [oculto, setOculto] = useState(() => {
     try { return localStorage.getItem('ocultarMontos') === '1' } catch { return false }
   })
@@ -124,7 +126,16 @@ function Plantilla() {
             )
           })}
         </div>
+
+        <button type="button" onClick={() => setHistorialAbierto(true)}
+          className="relative mt-3 w-full flex items-center justify-between rounded-2xl px-3 py-2 text-xs font-semibold cursor-pointer transition-all duration-200 active:scale-[0.98]"
+          style={{ background: 'rgba(255,255,255,0.10)' }}>
+          <span className="flex items-center gap-1.5"><History size={13} /> Ver historial del total</span>
+          <ChevronRight size={14} style={{ opacity: 0.8 }} />
+        </button>
       </div>
+
+      <HistorialTotalModal isOpen={historialAbierto} onClose={() => setHistorialAbierto(false)} />
 
       {data.ingresosMes > 0 && (
         <div className="rounded-2xl p-4 border animate-fade-in-up" style={{ background: 'var(--color-surface)', borderColor: 'var(--color-border)', animationDelay: '0.16s' }}>

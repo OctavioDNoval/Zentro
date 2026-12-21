@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import db from '../src/db/index.js'
-import { crearGastoFijo, actualizarGastoFijo, borrarGastoFijo } from '../src/db/gastos-fijos.js'
+import { crearGastoFijo, actualizarGastoFijo, borrarGastoFijo, descontarGastoFijoAhora, equivalenteARS, proyeccionProximoMes } from '../src/db/gastos-fijos.js'
 import { fijarFecha, prepararCuenta, totalEnMano, registrosDelMes } from './helpers.js'
 
 const gym = { nombre: 'Gimnasio', monto: 59000, moneda: 'ARS', tipo: 'suscripcion' }
@@ -111,5 +111,77 @@ describe('borrar gasto fijo', () => {
     await borrarGastoFijo(await unico())
     expect(await totalEnMano()).toBe(500000)
     expect(await db.gastos_fijos.count()).toBe(0)
+  })
+})
+
+describe('"ya lo pagué este mes" en un gasto fijo pendiente', () => {
+  it('lo descuenta ahora y el mes que viene se descuenta normal', async () => {
+    const { ejecutarCierreMensual } = await import('../src/db/ciclo-mensual.js')
+    await crearGastoFijo({ ...gym, monto: 65000 }, false)
+    await descontarGastoFijoAhora(await unico())
+    expect(await totalEnMano()).toBe(435000)
+    expect(await registrosDelMes('2026-12', 'gasto')).toMatchObject([{ monto_ars: 65000, origen: 'manual' }])
+
+    fijarFecha('2027-01-01')
+    await ejecutarCierreMensual()
+    expect(await totalEnMano()).toBe(370000)
+  })
+
+  it('no se puede descontar dos veces en el mismo mes', async () => {
+    await crearGastoFijo(gym, true)
+    await expect(descontarGastoFijoAhora(await unico())).rejects.toThrow(/ya se descontó/)
+    expect(await totalEnMano()).toBe(441000)
+  })
+
+  it('en dólares usa el blue de hoy', async () => {
+    await crearGastoFijo({ nombre: 'Claude', monto: 20, moneda: 'USD', tipo: 'suscripcion' }, false)
+    await descontarGastoFijoAhora(await unico())
+    expect(await totalEnMano()).toBe(480000)
+  })
+
+  it('en dólares sin cotización falla y no toca nada', async () => {
+    await crearGastoFijo({ nombre: 'Claude', monto: 20, moneda: 'USD', tipo: 'suscripcion' }, false)
+    await db.cotizaciones.clear()
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await expect(descontarGastoFijoAhora(await unico())).rejects.toThrow(/cotización/)
+    expect(await totalEnMano()).toBe(500000)
+    expect(await registrosDelMes('2026-12')).toHaveLength(0)
+  })
+
+  it('en cuotas suma una cuota pagada y la última lo termina', async () => {
+    await crearGastoFijo({ nombre: 'Reloj', monto: 52000, moneda: 'ARS', tipo: 'cuotas', totalCuotas: 1 }, false)
+    await descontarGastoFijoAhora(await unico())
+    expect(await unico()).toMatchObject({ cuotas_pagadas: 1, activo: 0 })
+  })
+})
+
+describe('equivalente en pesos y lo que se descuenta el mes que viene', () => {
+  const claude = { nombre: 'Claude', monto: 20, moneda: 'USD', tipo: 'suscripcion', activo: 1 }
+
+  it('equivalenteARS: lo descontado este mes, o si no al dólar de hoy', () => {
+    expect(equivalenteARS(claude, { descontadoArs: 34200, cotizacion: 1690 })).toBe(34200)
+    expect(equivalenteARS(claude, { cotizacion: 1690 })).toBe(33800)
+    expect(equivalenteARS(claude, {})).toBeNull()
+    expect(equivalenteARS({ ...gym, activo: 1 })).toBe(59000)
+  })
+
+  it('proyección con tus fijos de diciembre (reloj con 1 de 2 cuotas pagadas)', () => {
+    const fijos = [
+      claude,
+      { nombre: 'Reloj', monto: 52000, moneda: 'ARS', tipo: 'cuotas', total_cuotas: 2, cuotas_pagadas: 1, activo: 1 },
+      { nombre: 'Spotify', monto: 2, moneda: 'USD', tipo: 'suscripcion', activo: 1 },
+      { nombre: 'Gimnasio', monto: 65000, moneda: 'ARS', tipo: 'suscripcion', activo: 1 },
+    ]
+    expect(proyeccionProximoMes(fijos, 1690)).toEqual({ total: 33800 + 52000 + 3380 + 65000, cantidad: 4, enDolares: true, sinCotizacion: false })
+  })
+
+  it('no cuenta cuotas completas ni inactivos; sin cotización avisa', () => {
+    const fijos = [
+      claude,
+      { nombre: 'Terminado', monto: 1000, moneda: 'ARS', tipo: 'cuotas', total_cuotas: 2, cuotas_pagadas: 2, activo: 1 },
+      { nombre: 'Baja', monto: 1000, moneda: 'ARS', tipo: 'servicio', activo: 0 },
+      { nombre: 'Luz', monto: 30000, moneda: 'ARS', tipo: 'servicio', activo: 1 },
+    ]
+    expect(proyeccionProximoMes(fijos, null)).toEqual({ total: 30000, cantidad: 1, enDolares: true, sinCotizacion: true })
   })
 })

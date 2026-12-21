@@ -1,5 +1,6 @@
 import db from './index.js'
 import { obtenerCotizacionBlue, convertirARS } from './moneda.js'
+import { moverTotal, tablasTotal } from './estado-cuenta.js'
 
 // Lógica de gastos fijos, en espejo de la de ingresos fijos.
 // La fuente de verdad de "ya se descontó este mes" es el registro del mes en
@@ -21,12 +22,6 @@ async function cotizacionPara(moneda) {
   return cot
 }
 
-async function moverTotal(delta) {
-  const estado = await db.estado_cuenta.get(1)
-  const actual = Number.isFinite(estado?.total_en_mano) ? estado.total_en_mano : 0
-  await db.estado_cuenta.update(1, { total_en_mano: actual + delta, updatedAt: new Date().toISOString() })
-}
-
 // Crea un gasto fijo. Con descontarAhora se descuenta ya del total y cuenta como
 // cobrado este mes (en cuotas, como primera cuota pagada).
 export async function crearGastoFijo({ nombre, monto, moneda, tipo, totalCuotas }, descontarAhora) {
@@ -40,7 +35,7 @@ export async function crearGastoFijo({ nombre, monto, moneda, tipo, totalCuotas 
     if (descontarAhora && totalCuotas <= 1) data.activo = 0
   }
 
-  await db.transaction('rw', db.gastos_fijos, db.movimientos_fijos_mensuales, db.estado_cuenta, async () => {
+  await db.transaction('rw', db.gastos_fijos, db.movimientos_fijos_mensuales, ...tablasTotal(), async () => {
     const id = await db.gastos_fijos.add(data)
     if (!descontarAhora) return
     const montoArs = convertirARS(monto, moneda, cotizacion)
@@ -50,7 +45,7 @@ export async function crearGastoFijo({ nombre, monto, moneda, tipo, totalCuotas 
       cuotas_pagadas: tipo === 'cuotas' ? 1 : null,
       origen: 'alta', createdAt: ahora,
     })
-    await moverTotal(-montoArs)
+    await moverTotal(-montoArs, `Gasto fijo: ${nombre} (descontado al cargarlo)`)
   })
 }
 
@@ -86,11 +81,65 @@ export async function actualizarGastoFijo(gasto, { nombre, monto, moneda, tipo, 
 // Borra un gasto fijo. Si ya se descontó este mes, devuelve ese monto al total.
 export async function borrarGastoFijo(gasto) {
   const snapshot = await snapshotGastoDelMes(gasto.id)
-  await db.transaction('rw', db.gastos_fijos, db.movimientos_fijos_mensuales, db.estado_cuenta, async () => {
+  await db.transaction('rw', db.gastos_fijos, db.movimientos_fijos_mensuales, ...tablasTotal(), async () => {
     await db.gastos_fijos.delete(gasto.id)
     if (!snapshot) return
     await db.movimientos_fijos_mensuales.delete(snapshot.id)
     const monto = Number(snapshot.monto_ars) || 0
-    if (monto > 0) await moverTotal(monto)
+    if (monto > 0) await moverTotal(monto, `Borraste el gasto fijo ${gasto.nombre}: vuelve lo descontado este mes`)
   })
+}
+
+// Descuenta ahora un gasto fijo que figura como pendiente este mes (por ejemplo,
+// uno cargado a mitad de mes que ya se pagó). Cuenta igual que si se hubiera
+// cargado con "descontar ahora": en cuotas, suma una cuota pagada.
+export async function descontarGastoFijoAhora(gasto) {
+  const mes = mesActualStr()
+  if (await snapshotGastoDelMes(gasto.id, mes)) throw new Error('Este gasto fijo ya se descontó este mes')
+  const moneda = gasto.moneda || 'ARS'
+  const cotizacion = await cotizacionPara(moneda)
+  const montoArs = convertirARS(gasto.monto, moneda, cotizacion)
+  const pagadas = (Number(gasto.cuotas_pagadas) || 0) + 1
+
+  await db.transaction('rw', db.gastos_fijos, db.movimientos_fijos_mensuales, ...tablasTotal(), async () => {
+    if (await snapshotGastoDelMes(gasto.id, mes)) throw new Error('Este gasto fijo ya se descontó este mes')
+    await db.movimientos_fijos_mensuales.add({
+      mes, tipo: 'gasto', referenciaId: gasto.id, nombre: gasto.nombre, monto: gasto.monto, moneda,
+      monto_ars: montoArs, cotizacion,
+      cuotas_pagadas: gasto.tipo === 'cuotas' ? pagadas : null,
+      origen: 'manual', createdAt: new Date().toISOString(),
+    })
+    if (gasto.tipo === 'cuotas') {
+      await db.gastos_fijos.update(gasto.id, { cuotas_pagadas: pagadas, ...(pagadas >= Number(gasto.total_cuotas) ? { activo: 0 } : {}) })
+    }
+    await moverTotal(-montoArs, `Gasto fijo: ${gasto.nombre} (marcado como pagado este mes)`)
+  })
+}
+
+// Cuánto vale en pesos un gasto fijo: lo descontado este mes si ya se descontó,
+// o si no, su monto al dólar de hoy. null si es en dólares y no hay cotización.
+export function equivalenteARS(gasto, { descontadoArs, cotizacion } = {}) {
+  if (Number.isFinite(descontadoArs)) return descontadoArs
+  if ((gasto.moneda || 'ARS') !== 'USD') return Number(gasto.monto) || 0
+  return cotizacion ? (Number(gasto.monto) || 0) * cotizacion : null
+}
+
+// Qué se va a descontar al empezar el mes que viene, con los gastos fijos activos
+// de hoy (las cuotas ya completas no cuentan). Los dólares van al dólar de hoy, así
+// que el total es estimado si hay alguno.
+export function proyeccionProximoMes(gastos, cotizacion) {
+  let total = 0
+  let cantidad = 0
+  let enDolares = false
+  let sinCotizacion = false
+  for (const g of gastos) {
+    if (g.activo === 0) continue
+    if (g.tipo === 'cuotas' && (Number(g.cuotas_pagadas) || 0) >= (Number(g.total_cuotas) || 0)) continue
+    const ars = equivalenteARS(g, { cotizacion })
+    if ((g.moneda || 'ARS') === 'USD') enDolares = true
+    if (ars == null) { sinCotizacion = true; continue }
+    total += ars
+    cantidad += 1
+  }
+  return { total, cantidad, enDolares, sinCotizacion }
 }

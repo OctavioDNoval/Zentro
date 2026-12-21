@@ -1,5 +1,6 @@
 import db from './index.js'
 import { obtenerCotizacionBlue, convertirARS } from './moneda.js'
+import { moverTotal, tablasTotal } from './estado-cuenta.js'
 
 function pad(n) {
   return String(n).padStart(2, '0')
@@ -336,11 +337,9 @@ async function aplicarFijosDelMes() {
 
   let aplicadoTx = false
 
-  await db.transaction('rw', db.ingresos_fijos, db.gastos_fijos, db.movimientos_fijos_mensuales, db.estado_cuenta, async () => {
+  await db.transaction('rw', db.ingresos_fijos, db.gastos_fijos, db.movimientos_fijos_mensuales, ...tablasTotal(), async () => {
     const estadoTx = await db.estado_cuenta.get(1)
     if (estadoTx?.mes_fijos_aplicado === mes) return
-
-    const actual = numero(estadoTx?.total_en_mano)
 
     for (const item of ingresosActualizar) {
       await db.ingresos_fijos.update(item.id, { mes_aplicado: item.mes_aplicado })
@@ -355,8 +354,14 @@ async function aplicarFijosDelMes() {
       await db.movimientos_fijos_mensuales.bulkAdd(snapshots)
     }
 
+    // Una línea del historial por cada fijo aplicado
+    for (const s of snapshots) {
+      const esIngreso = s.tipo === 'ingreso'
+      const cuota = s.cuotas_pagadas ? ` (cuota ${s.cuotas_pagadas})` : ''
+      await moverTotal(esIngreso ? s.monto_ars : -s.monto_ars, `Inicio de mes: ${esIngreso ? 'ingreso fijo' : 'gasto fijo'} ${s.nombre}${cuota}`)
+    }
+
     await db.estado_cuenta.update(1, {
-      total_en_mano: actual + delta,
       mes_fijos_aplicado: mes,
       updatedAt: new Date().toISOString(),
     })
