@@ -1,4 +1,5 @@
 import Dexie from 'dexie'
+import { reconstruirMovimientosAhorro } from './movimientos-ahorro.js'
 
 const db = new Dexie('ZentroDB')
 
@@ -24,6 +25,14 @@ db.version(4).stores({
 // Historial de cada cambio del total en mano (ver estado-cuenta.js)
 db.version(5).stores({
   historial_total: '++id, fecha',
+})
+
+// Lo ahorrado o retirado cada mes (ver movimientos-ahorro.js)
+db.version(6).stores({
+  movimientos_ahorro: '++id, mes',
+}).upgrade(async (tx) => {
+  const ahorros = await tx.table('ahorros').toArray()
+  await tx.table('movimientos_ahorro').bulkAdd(reconstruirMovimientosAhorro(ahorros))
 })
 
 export default db

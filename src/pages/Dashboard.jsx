@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { ArrowUpRight, ArrowDownRight, Info, ChevronDown, Calendar, TrendingUp, TrendingDown, Minus } from 'lucide-react'
 import db from '../db/index.js'
-import { calcularReporte } from '../db/ciclo-mensual.js'
+import { calcularReporte, ahorradoPorMes } from '../db/ciclo-mensual.js'
 import { formatearARSCompacto } from '../db/moneda.js'
 import AnimatedNumber from '../components/AnimatedNumber.jsx'
 import { EncabezadoPagina, EncabezadoSeccion, EstadoVacio, ListaCard, SkeletonPagina } from '../components/Seccion.jsx'
@@ -17,16 +17,18 @@ const fmt = (n) => formatearARSCompacto(Math.round(n))
 const fmtSigno = (n) => (n > 0 ? '+' : n < 0 ? '−' : '') + fmt(Math.abs(n))
 const colorBalance = (n) => (n >= 0 ? 'var(--color-positive)' : 'var(--color-negative)')
 
-// Normaliza reportes viejos y nuevos a los mismos campos
-function totales(r) {
+// Normaliza reportes viejos y nuevos a los mismos campos. Lo ahorrado se resta del
+// balance: no es un gasto, pero esa plata ya no está disponible.
+function totales(r, ahorrado = 0) {
   const ingresosFijos = r.total_ingresos_fijos ?? 0
   const ingresosVariables = r.total_ingresos_efimeros ?? 0
   const gastosFijos = r.total_gastos_fijos ?? 0
   const gastosDiarios = r.total_gastos_diarios ?? 0
   const ingresos = r.total_ingresos ?? ingresosFijos + ingresosVariables
   const gastos = r.total_gastos ?? gastosFijos + gastosDiarios
-  const balance = r.diferencia ?? r.ahorro ?? ingresos - gastos
-  return { mes: r.mes, ingresosFijos, ingresosVariables, gastosFijos, gastosDiarios, ingresos, gastos, balance }
+  const diferencia = r.diferencia ?? r.ahorro ?? ingresos - gastos
+  const balance = diferencia - ahorrado
+  return { mes: r.mes, ingresosFijos, ingresosVariables, gastosFijos, gastosDiarios, ingresos, gastos, diferencia, ahorrado, balance }
 }
 
 function MesEnVivo({ actual, anterior }) {
@@ -78,6 +80,21 @@ function MesEnVivo({ actual, anterior }) {
         })}
       </div>
 
+      {actual.ahorrado !== 0 && (
+        <div className="rounded-xl px-3 py-2 mt-2 space-y-1 text-xs" style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text-secondary)' }}>
+          {[
+            ['Ingresos − gastos', actual.diferencia, false],
+            [actual.ahorrado > 0 ? 'Apartado para ahorros' : 'Retirado de ahorros', -actual.ahorrado, false],
+            ['Balance del mes', actual.balance, true],
+          ].map(([label, valor, total]) => (
+            <div key={label} className={`flex items-center justify-between gap-2 ${total ? 'font-bold pt-1 border-t' : ''}`} style={{ borderColor: 'var(--color-border)' }}>
+              <span>{label}</span>
+              <span className="font-semibold tabular-nums" style={{ color: total ? colorBalance(valor) : 'var(--color-text)' }}>{fmtSigno(valor)}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
       {actual.ingresos > 0 && (
         <div className="mt-3">
           <div className="h-1.5 rounded-full overflow-hidden" style={{ background: 'var(--color-bg-secondary)' }}>
@@ -93,7 +110,7 @@ function MesEnVivo({ actual, anterior }) {
       <div className="flex items-start gap-2 mt-3 pt-3 border-t" style={{ borderColor: 'var(--color-border-subtle)' }}>
         <Info size={13} className="shrink-0 mt-px" style={{ color: 'var(--color-text-tertiary)' }} />
         <p className="text-[11px] leading-snug" style={{ color: 'var(--color-text-tertiary)' }}>
-          Es solo un cálculo de ingresos menos gastos: no modifica tu total en mano ni tus ahorros.
+          Es solo un cálculo: ingresos menos gastos y menos lo que apartaste del total para ahorrar. No modifica tu total en mano ni tus ahorros.
         </p>
       </div>
     </div>
@@ -167,8 +184,8 @@ function FilaHistorial({ r, abierto, onToggle }) {
         </div>
         <div className="flex-1 min-w-0">
           <p className="text-sm font-semibold" style={{ color: 'var(--color-text)' }}>{nombreMes(r.mes)}</p>
-          <p className="text-[11px] tabular-nums truncate" style={{ color: 'var(--color-text-tertiary)' }}>
-            Entró {fmt(r.ingresos)} · Salió {fmt(r.gastos)}
+          <p className="text-[11px] tabular-nums" style={{ color: 'var(--color-text-tertiary)' }}>
+            Entró {fmt(r.ingresos)} · Salió {fmt(r.gastos)}{r.ahorrado > 0 ? ` · Ahorraste ${fmt(r.ahorrado)}` : r.ahorrado < 0 ? ` · Retiraste ${fmt(-r.ahorrado)}` : ''}
           </p>
         </div>
         <span className="text-sm font-bold tabular-nums shrink-0" style={{ color: colorBalance(r.balance) }}>{fmtSigno(r.balance)}</span>
@@ -181,10 +198,14 @@ function FilaHistorial({ r, abierto, onToggle }) {
             ['Ingresos variables', r.ingresosVariables, 'var(--color-positive)'],
             ['Gastos fijos', r.gastosFijos, 'var(--color-negative)'],
             ['Gastos diarios', r.gastosDiarios, 'var(--color-negative)'],
-          ].map(([label, valor, color]) => (
+            ...(r.ahorrado !== 0 ? [
+              ['Ingresos − gastos', r.diferencia, colorBalance(r.diferencia), fmtSigno],
+              [r.ahorrado > 0 ? 'Ahorrado' : 'Retirado de ahorros', Math.abs(r.ahorrado), 'var(--color-text)'],
+            ] : []),
+          ].map(([label, valor, color, formato = fmt]) => (
             <div key={label} className="rounded-xl px-3 py-2" style={{ background: 'var(--color-bg-secondary)' }}>
               <p className="text-[10px] font-semibold uppercase tracking-wider" style={{ color: 'var(--color-text-tertiary)' }}>{label}</p>
-              <p className="text-sm font-bold tabular-nums" style={{ color }}>{fmt(valor)}</p>
+              <p className="text-sm font-bold tabular-nums" style={{ color }}>{formato(valor)}</p>
             </div>
           ))}
         </div>
@@ -195,11 +216,12 @@ function FilaHistorial({ r, abierto, onToggle }) {
 
 async function leerDatos() {
   const mes = mesActualStr()
-  const [guardados, enCurso] = await Promise.all([
+  const [guardados, enCurso, ahorrado] = await Promise.all([
     db.resumen_mensual.orderBy('mes').reverse().toArray(),
     calcularReporte(mes),
+    ahorradoPorMes(),
   ])
-  return { guardados, enCurso, mes }
+  return { guardados, enCurso, ahorrado, mes }
 }
 
 function Dashboard() {
@@ -208,9 +230,9 @@ function Dashboard() {
   const [abierto, setAbierto] = useState(null)
   const [loading, setLoading] = useState(true)
 
-  const aplicar = useCallback(({ guardados, enCurso, mes }) => {
-    setReportes(guardados.filter((r) => r.mes !== mes).map(totales))
-    setActual(totales(enCurso))
+  const aplicar = useCallback(({ guardados, enCurso, ahorrado, mes }) => {
+    setReportes(guardados.filter((r) => r.mes !== mes).map((r) => totales(r, ahorrado[r.mes])))
+    setActual(totales(enCurso, ahorrado[mes]))
     setLoading(false)
   }, [])
 

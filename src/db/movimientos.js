@@ -1,5 +1,6 @@
 import db from './index.js'
 import { moverTotal, tablasTotal, $ } from './estado-cuenta.js'
+import { nuevoMovimientoAhorro } from './movimientos-ahorro.js'
 
 // Altas y ediciones que mueven el total en mano. Cada función hace todo en una
 // sola transacción: o se guarda el movimiento y se ajusta el total, o nada.
@@ -99,9 +100,12 @@ export function actualizarIngresoFijo(ingreso, { nombre, monto, diaCobro }) {
 
 export function crearAhorro({ nombre, monto, moneda }, descontarDelTotal) {
   const descuenta = moneda === 'ARS' && Boolean(descontarDelTotal)
-  return db.transaction('rw', db.ahorros, ...tablasTotal(), async () => {
+  return db.transaction('rw', db.ahorros, db.movimientos_ahorro, ...tablasTotal(), async () => {
     const id = await db.ahorros.add({ nombre, monto, moneda, descontadoDeTotal: descuenta, createdAt: ahoraISO(), updatedAt: ahoraISO() })
-    if (descuenta) await moverTotal(-monto, `Ahorro: ${nombre}`)
+    if (descuenta) {
+      await db.movimientos_ahorro.add(nuevoMovimientoAhorro({ ahorroId: id, nombre, monto, origen: 'alta' }))
+      await moverTotal(-monto, `Ahorro: ${nombre}`)
+    }
     return id
   })
 }
@@ -110,8 +114,11 @@ export function actualizarAhorro(ahorro, { nombre, monto, moneda }, descontarDel
   const antes = ahorro.descontadoDeTotal ? numero(ahorro.monto) : 0
   const descuenta = moneda === 'ARS' && Boolean(descontarDelTotal)
   const despues = descuenta ? monto : 0
-  return db.transaction('rw', db.ahorros, ...tablasTotal(), async () => {
+  return db.transaction('rw', db.ahorros, db.movimientos_ahorro, ...tablasTotal(), async () => {
     await db.ahorros.update(ahorro.id, { nombre, monto, moneda, descontadoDeTotal: descuenta, updatedAt: ahoraISO() })
+    if (despues !== antes) {
+      await db.movimientos_ahorro.add(nuevoMovimientoAhorro({ ahorroId: ahorro.id, nombre, monto: despues - antes, origen: 'edicion' }))
+    }
     // Lo que estaba descontado vuelve y se descuenta lo nuevo
     const detalle = !despues ? 'deja de descontarse del total' : !antes ? `se descuenta ${$(despues)}` : `de ${$(antes)} a ${$(despues)}`
     await moverTotal(antes - despues, `Editaste el ahorro ${nombre}: ${detalle}`)
