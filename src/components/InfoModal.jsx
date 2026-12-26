@@ -73,7 +73,7 @@ const pasos = [
     titulo: 'Dashboard y cierre de mes',
     puntos: [
       'En el Dashboard ves el balance del mes en curso en vivo, tu evolución y los meses cerrados.',
-      'El balance es solo un cálculo (ingresos − gastos): nunca cambia tu total en mano.',
+      'El balance es solo un cálculo (ingresos − gastos − lo que apartaste para ahorrar): nunca cambia tu total en mano.',
       'Al empezar un mes nuevo se guarda el reporte del anterior, se suman los ingresos fijos, se descuentan los gastos fijos y avanzan las cuotas.',
       'Los gastos del mes arrancan de cero; los anteriores siguen en Estadísticas.',
     ],

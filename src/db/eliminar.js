@@ -1,5 +1,6 @@
 import db from './index.js'
 import { moverTotal, tablasTotal, $ } from './estado-cuenta.js'
+import { nuevoMovimientoAhorro } from './movimientos-ahorro.js'
 import { formatearMonto } from './moneda.js'
 import { confirmarEliminar } from '../utils/confirmar.js'
 import { snapshotGastoDelMes, borrarGastoFijo } from './gastos-fijos.js'
@@ -77,9 +78,11 @@ export async function eliminarIngresoFijo(ingreso) {
 export async function eliminarAhorro(ahorro) {
   const ok = await confirmarEliminar({ tipo: 'ahorro', nombre: ahorro.nombre, monto: formatearMonto(ahorro.monto, ahorro.moneda), detalle: ahorro.descontadoDeTotal ? 'El monto vuelve a tu total en mano.' : undefined })
   if (!ok) return false
-  await db.transaction('rw', db.ahorros, ...tablasTotal(), async () => {
+  await db.transaction('rw', db.ahorros, db.movimientos_ahorro, ...tablasTotal(), async () => {
     await db.ahorros.delete(ahorro.id)
-    if (ahorro.descontadoDeTotal) await moverTotal(numero(ahorro.monto), `Borraste el ahorro ${ahorro.nombre}: vuelve al total`)
+    if (!ahorro.descontadoDeTotal) return
+    await db.movimientos_ahorro.add(nuevoMovimientoAhorro({ ahorroId: ahorro.id, nombre: ahorro.nombre, monto: -numero(ahorro.monto), origen: 'borrado' }))
+    await moverTotal(numero(ahorro.monto), `Borraste el ahorro ${ahorro.nombre}: vuelve al total`)
   })
   return true
 }

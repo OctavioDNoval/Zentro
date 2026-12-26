@@ -1,5 +1,6 @@
 import db from './index.js'
 import { registrarEvento } from './estado-cuenta.js'
+import { reconstruirMovimientosAhorro } from './movimientos-ahorro.js'
 
 export async function exportarDatos() {
   const data = {}
@@ -58,6 +59,10 @@ export async function importarDatos(file) {
       if (Array.isArray(rows) && rows.length > 0) {
         await table.bulkAdd(rows)
       }
+    }
+    // Respaldo anterior a que existiera esta tabla
+    if (!payload.tables.movimientos_ahorro) {
+      await db.movimientos_ahorro.bulkAdd(reconstruirMovimientosAhorro(payload.tables.ahorros ?? []))
     }
   })
   await registrarEvento(`Importaste un respaldo del ${String(payload.exportedAt || '').slice(0, 10) || 'archivo'}`)

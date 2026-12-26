@@ -63,6 +63,7 @@ src/
     ciclo-mensual.js            ← Cierre de mes automático
     estado-cuenta.js            ← Único punto que cambia el total + historial de cambios
     movimientos.js              ← Altas/ediciones que mueven el total (gastos, ingresos, ahorros)
+    movimientos-ahorro.js       ← Registro de lo ahorrado/retirado por mes
     gastos-fijos.js             ← Alta, edición y borrado de gastos fijos
     eliminar.js                 ← Borrados con confirmación y ajuste del total
     moneda.js                   ← Cotizaciones, conversión y formateo
@@ -104,7 +105,13 @@ src/
 |---|---|---|
 | `historial_total` | `++id, fecha` | Cada cambio del total en mano: `delta`, `total` resultante, `descripcion`, `dia` |
 
-> **Versión de esquema:** Dexie v4. Las tablas anteriores se conservan y solo se agrega la nueva.
+**v6**
+
+| Tabla | Índices | Descripción |
+|---|---|---|
+| `movimientos_ahorro` | `++id, mes` | Lo apartado del total para ahorrar (+) o devuelto al total (−) en cada mes |
+
+> **Versión de esquema:** Dexie v6. Las tablas anteriores se conservan y solo se agrega la nueva.
 
 ## Ciclo mensual automático
 
@@ -130,7 +137,7 @@ Los reportes incluyen ingresos/gastos fijos y diarios/únicos. La diferencia men
 | Plantilla | `/` | Ingresos fijos + ingresos únicos, cards gastado/total, barra de gastos y alerta al 80% |
 | Gastos | `/gastos` | Gastos fijos activos + gastos diarios con búsqueda y swipe-to-delete |
 | Ahorros | `/ahorros` | Cotizaciones USD + ahorros en ARS/USD y totales convertidos |
-| Dashboard | `/dashboard` | Reportes mensuales (ingresos, gastos y diferencia) |
+| Dashboard | `/dashboard` | Reportes mensuales (ingresos, gastos, ahorrado y balance) |
 
 El botón central `+` de la tab bar abre el modal de **gasto diario** desde cualquier pantalla.
 
@@ -167,6 +174,7 @@ corren solos en GitHub Actions en cada push y PR.
 | `movimientos.test.js` | Gastos diarios, ingresos variables y fijos, ahorros: cómo mueven el total en mano |
 | `gastos-fijos.test.js` | Alta (con y sin descontar ahora, USD, cuotas), edición y borrado de gastos fijos |
 | `ciclo-mensual.test.js` | Cierre de mes: aplicar fijos una sola vez, cuotas, reportes, sin cotización |
+| `balance-ahorros.test.jsx` | Lo ahorrado se resta del balance de su mes; migración y respaldos viejos |
 | `historial.test.js` | Historial del total: cada operación deja su línea y la cadena explica el total |
 | `eliminar.test.js` | Borrar cada tipo de movimiento devuelve o descuenta lo correcto |
 | `MontoInput.test.jsx` | El campo de monto mientras se escribe y se borra |
@@ -181,6 +189,8 @@ Reglas de datos que fijan los tests:
   quedó). La suma de las líneas explica el total peso por peso.
 - Un fijo pendiente puede marcarse "ya lo pagué este mes": se descuenta ahora y el mes que viene
   vuelve a descontarse normal.
+- Lo que se aparta del total para ahorrar **se resta del balance del mes** en que se apartó, sin contar
+  como gasto. Si vuelve al total, suma en el mes en que vuelve: los meses cerrados no cambian.
 - Los ahorros en dólares nunca se descuentan del total en pesos: la cotización de la API puede no
   coincidir con la que consiguió el usuario, así que la app no hace esa conversión.
 - Los **meses cerrados no se tocan**: solo se pueden editar o borrar movimientos del mes en curso

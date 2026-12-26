@@ -85,7 +85,18 @@ async function primerMesConDatos() {
   return validos[0] || mesActualStr()
 }
 
-// Calcula ingresos, gastos y balance de un mes. Es SOLO un cálculo: no toca el
+// Lo ahorrado neto de cada mes: { '2026-12': 100000 }. Negativo si se retiró más
+// de lo que se apartó.
+export async function ahorradoPorMes() {
+  const porMes = {}
+  for (const m of await db.movimientos_ahorro.toArray()) {
+    porMes[m.mes] = (porMes[m.mes] ?? 0) + numero(m.monto)
+  }
+  return porMes
+}
+
+// Calcula ingresos, gastos y diferencia de un mes. Lo ahorrado no es un gasto: se
+// resta aparte, en el balance del Dashboard (ver ahorradoPorMes). Es SOLO un cálculo: no toca el
 // total en mano ni los ahorros. Se usa para guardar el reporte de cada mes
 // cerrado y para mostrar el mes en curso en vivo en el Dashboard.
 export async function calcularReporte(mes) {
