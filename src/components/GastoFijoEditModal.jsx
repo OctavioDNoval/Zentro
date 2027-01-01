@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
-import { Trash2, AlertCircle, CheckCircle2 } from 'lucide-react'
-import { actualizarGastoFijo, snapshotGastoDelMes, descontarGastoFijoAhora } from '../db/gastos-fijos.js'
+import { Trash2, AlertCircle, CheckCircle2, Undo2 } from 'lucide-react'
+import { actualizarGastoFijo, snapshotGastoDelMes, marcarGastoFijoPagado, desmarcarGastoFijoPagado } from '../db/gastos-fijos.js'
 import Modal from './Modal.jsx'
 import MontoInput from './MontoInput.jsx'
 import { esMontoValido, parseMonto, formatearMontoInput } from '../db/moneda.js'
@@ -16,14 +16,14 @@ function GastoFijoEditModal({ isOpen, onClose, gasto, onSaved }) {
   const [saving, setSaving] = useState(false)
   const savingRef = useRef(false)
 
-  // Estado "ya descontado este mes" del gasto abierto (null mientras se consulta)
-  const [descontadoDe, setDescontadoDe] = useState({ id: null, valor: null })
-  const yaDescontado = descontadoDe.id === gasto?.id ? descontadoDe.valor : null
+  // Si el gasto abierto ya se pagó este mes (null mientras se consulta)
+  const [pagadoDe, setPagadoDe] = useState({ id: null, valor: null })
+  const pagado = pagadoDe.id === gasto?.id ? pagadoDe.valor : null
 
   useEffect(() => {
     if (!isOpen || !gasto) return
     let cancelado = false
-    snapshotGastoDelMes(gasto.id).then((s) => { if (!cancelado) setDescontadoDe({ id: gasto.id, valor: !!s }) })
+    snapshotGastoDelMes(gasto.id).then((s) => { if (!cancelado) setPagadoDe({ id: gasto.id, valor: !!s }) })
     return () => { cancelado = true }
   }, [isOpen, gasto])
 
@@ -40,7 +40,9 @@ function GastoFijoEditModal({ isOpen, onClose, gasto, onSaved }) {
     }
   }, [isOpen, gasto])
 
-  const handleUpdate = async () => {
+  // Guarda los cambios y después, si se pide, marca o desmarca el pago del mes. Así
+  // se puede corregir el monto de una boleta y pagarla en un solo paso.
+  const guardar = async (despues) => {
     if (!gasto || savingRef.current) return
 
     const nombreLimpiado = nombre.trim()
@@ -72,29 +74,12 @@ function GastoFijoEditModal({ isOpen, onClose, gasto, onSaved }) {
       setSaving(true)
       savingRef.current = true
       await actualizarGastoFijo(gasto, { nombre: nombreLimpiado, monto: parseMonto(monto), moneda, tipo, totalCuotas: cuotas })
+      await despues?.(gasto.id)
       await onSaved?.()
       onClose()
     } catch (err) {
       console.error(err)
       setError(err.message || 'Error al actualizar')
-    } finally {
-      setSaving(false)
-      savingRef.current = false
-    }
-  }
-
-  const handlePagado = async () => {
-    if (!gasto || savingRef.current) return
-    setError('')
-    savingRef.current = true
-    setSaving(true)
-    try {
-      await descontarGastoFijoAhora(gasto)
-      await onSaved?.()
-      onClose()
-    } catch (err) {
-      console.error(err)
-      setError(err.message || 'Error al descontar')
     } finally {
       setSaving(false)
       savingRef.current = false
@@ -165,26 +150,23 @@ function GastoFijoEditModal({ isOpen, onClose, gasto, onSaved }) {
               style={{ borderColor: 'var(--color-border)', background: 'var(--color-bg-secondary)', color: 'var(--color-text)', opacity: saving ? 0.6 : 1 }} />
           </div>
         )}
-        {yaDescontado && (
-          <p className="text-[11px] px-1" style={{ color: 'var(--color-text-tertiary)' }}>
-            Ya se descontó este mes: si cambiás el monto, el nuevo valor se descuenta a partir del mes que viene. Tu total en mano no cambia.
-          </p>
-        )}
-        {yaDescontado === false && (
+        {pagado != null && (
           <div className="rounded-xl px-3 py-2.5 space-y-2" style={{ background: 'var(--color-bg-secondary)' }}>
             <p className="text-[11px] leading-snug" style={{ color: 'var(--color-text-secondary)' }}>
-              Todavía no se descontó este mes: se descuenta solo al empezar el mes que viene. Si ya lo pagaste este mes, marcalo para descontarlo ahora.
+              {pagado
+                ? 'Ya lo pagaste este mes: si cambiás el monto, el nuevo valor rige desde el próximo pago. Si lo desmarcás, lo descontado vuelve a tu total en mano.'
+                : 'Pendiente: se descuenta de tu total en mano recién cuando lo marques como pagado. Si este mes vino con otro monto, corregilo arriba antes de marcarlo.'}
             </p>
-            <button type="button" onClick={handlePagado} disabled={saving}
+            <button type="button" onClick={() => guardar(pagado ? desmarcarGastoFijoPagado : marcarGastoFijoPagado)} disabled={saving}
               className="w-full flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold cursor-pointer transition-all duration-200 active:scale-[0.98] disabled:cursor-default"
               style={{ background: 'var(--color-surface)', color: 'var(--color-text)', border: '1px solid var(--color-border)', opacity: saving ? 0.6 : 1 }}>
-              <CheckCircle2 size={14} /> Ya lo pagué este mes{gasto.moneda === 'USD' ? ' (al blue de hoy)' : ''}
+              {pagado ? <><Undo2 size={14} /> Desmarcar pago</> : <><CheckCircle2 size={14} /> Ya lo pagué este mes{moneda === 'USD' ? ' (al blue de hoy)' : ''}</>}
             </button>
           </div>
         )}
         {tipo === 'cuotas' && Number(totalCuotas) > 0 && Number(totalCuotas) <= (Number(gasto.cuotas_pagadas) || 0) && (
           <p className="text-[11px] px-1" style={{ color: 'var(--color-text-tertiary)' }}>
-            Con {gasto.cuotas_pagadas} cuotas pagadas queda terminado y deja de descontarse.
+            Con {gasto.cuotas_pagadas} cuotas pagadas queda terminado y el mes que viene ya no aparece.
           </p>
         )}
         {error && (
@@ -193,7 +175,7 @@ function GastoFijoEditModal({ isOpen, onClose, gasto, onSaved }) {
           </div>
         )}
         <div className="flex gap-2 pt-2">
-          <button onClick={handleUpdate} disabled={saving}
+          <button onClick={() => guardar()} disabled={saving}
             className="flex-1 btn-primary rounded-xl py-2.5 text-sm font-semibold cursor-pointer disabled:cursor-default">
             {saving ? 'Guardando…' : 'Guardar cambios'}
           </button>

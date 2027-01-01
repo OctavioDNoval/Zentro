@@ -115,7 +115,7 @@ function GastoFijoModal({ isOpen, onClose, onSaved }) {
           <input type="checkbox" checked={descontarAhora} onChange={(e) => setDescontarAhora(e.target.checked)}
             disabled={saving}
             className="w-4 h-4 rounded cursor-pointer accent-[var(--color-accent)]" />
-          Descontar del total ahora — si no, se descuenta el 1 del próximo mes
+          Ya lo pagué este mes — si no, queda pendiente hasta que lo marques
         </label>
         {error && (
           <div className="flex items-center gap-2 text-xs rounded-xl px-4 py-2.5" style={{ background: 'var(--color-negative-light)', color: 'var(--color-negative)' }}>

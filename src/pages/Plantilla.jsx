@@ -2,6 +2,8 @@ import { useState, useEffect, useCallback } from 'react'
 import { ArrowDownRight, ArrowUpRight, Wallet, AlertTriangle, Eye, EyeOff, History, ChevronRight } from 'lucide-react'
 import db from '../db/index.js'
 import { calcularReporte } from '../db/ciclo-mensual.js'
+import { gastosFijosDelMes } from '../db/gastos-fijos.js'
+import { formatearARSCompacto } from '../db/moneda.js'
 import AnimatedNumber from '../components/AnimatedNumber.jsx'
 import { SkeletonCard } from '../components/Skeleton.jsx'
 import HistorialTotalModal from '../components/HistorialTotalModal.jsx'
@@ -9,7 +11,7 @@ import HistorialTotalModal from '../components/HistorialTotalModal.jsx'
 const meses = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre']
 
 function Plantilla() {
-  const [data, setData] = useState({ totalEnMano: 0, ingresosMes: 0, gastosMes: 0 })
+  const [data, setData] = useState({ totalEnMano: 0, ingresosMes: 0, gastosMes: 0, pendiente: null })
   const [loading, setLoading] = useState(true)
   const [historialAbierto, setHistorialAbierto] = useState(false)
   const [oculto, setOculto] = useState(() => {
@@ -28,11 +30,12 @@ function Plantilla() {
     try {
       const mes = `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`
       // Los números del mes salen del mismo cálculo que usa el Dashboard
-      const [estado, reporte] = await Promise.all([db.estado_cuenta.get(1), calcularReporte(mes)])
+      const [estado, reporte, fijos] = await Promise.all([db.estado_cuenta.get(1), calcularReporte(mes), gastosFijosDelMes(mes)])
       setData({
         totalEnMano: estado?.total_en_mano ?? 0,
         ingresosMes: reporte.total_ingresos,
         gastosMes: reporte.total_gastos,
+        pendiente: fijos.pendiente,
       })
     } catch (err) {
       console.error('Error cargando datos:', err)
@@ -106,6 +109,12 @@ function Plantilla() {
         <p className="relative mt-2 text-xs font-medium" style={{ opacity: 0.8 }}>
           {enNegativo ? 'Estás en negativo' : 'Disponible ahora'}
         </p>
+        {data.pendiente?.total > 0 && !oculto && (
+          <p className="relative mt-1 text-xs font-medium tabular-nums" style={{ opacity: 0.9 }}>
+            Después de pagar los fijos pendientes: <b>{data.pendiente.enDolares ? '≈ ' : ''}{formatearARSCompacto(Math.round(data.totalEnMano - data.pendiente.total))}</b>
+            {data.pendiente.sinCotizacion && ' (sin contar los que están en USD)'}
+          </p>
+        )}
 
         <div className="relative grid grid-cols-2 gap-2 mt-5">
           {[

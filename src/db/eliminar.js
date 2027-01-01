@@ -35,7 +35,7 @@ export async function eliminarGastoFijo(gasto) {
   const ok = await confirmarEliminar({
     tipo: 'gasto fijo', nombre: gasto.nombre, monto: formatearMonto(gasto.monto, gasto.moneda),
     detalle: snapshot
-      ? `Ya se descontó este mes: si lo borrás, ${$(snapshot.monto_ars)} vuelven a tu total en mano. Si solo cambió el precio, no lo borres: editalo y el precio nuevo rige desde el mes que viene.`
+      ? `Ya lo pagaste este mes: si lo borrás, ${$(snapshot.monto_ars)} vuelven a tu total en mano. Si solo cambió el precio, no lo borres: editalo y el precio nuevo rige desde el próximo pago.`
       : undefined,
   })
   if (!ok) return false

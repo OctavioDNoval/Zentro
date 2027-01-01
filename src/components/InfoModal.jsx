@@ -44,10 +44,10 @@ const pasos = [
     puntos: [
       'Diarios: cargalos con una categoría y se descuentan al instante. Podés buscarlos por nombre o categoría.',
       'Fijos: suscripciones, servicios y cuotas, en pesos o dólares (se convierten al blue).',
-      'Los fijos se descuentan solos al empezar cada mes (o al cargarlos, si elegís descontarlos ya). Las cuotas avanzan y se terminan solas.',
-      'Si editás el monto de un fijo que ya se descontó este mes, el nuevo valor se descuenta recién el mes que viene. Si cambió el precio, editalo: no lo borres y lo vuelvas a crear.',
-      'Un fijo "Pendiente" se descuenta el mes que viene. Si ya lo pagaste este mes, tocalo y elegí "Ya lo pagué este mes".',
-      'Abajo de la lista ves cuánto se descuenta al empezar el mes que viene. Los fijos en dólares muestran su equivalente en pesos.',
+      'Los fijos no se descuentan solos: cada mes arrancan pendientes y bajan de tu total cuando tocás el círculo para marcarlos como pagados. Si te equivocaste, tocalo de nuevo y la plata vuelve.',
+      'En cuotas, cada pago suma una (1/2 pasa a 2/2). Al pagar la última, queda a la vista hasta fin de mes y después desaparece.',
+      'Si cambió el precio, editalo antes de marcarlo: no lo borres y lo vuelvas a crear. Si ya lo habías pagado, el monto nuevo rige desde el próximo pago.',
+      'Arriba de la lista ves cuánto pagaste y cuánto te falta este mes. Los fijos en dólares se descuentan al blue del día en que los marcás.',
     ],
   },
   {
@@ -74,7 +74,7 @@ const pasos = [
     puntos: [
       'En el Dashboard ves el balance del mes en curso en vivo, tu evolución y los meses cerrados.',
       'El balance es solo un cálculo (ingresos − gastos − lo que apartaste para ahorrar): nunca cambia tu total en mano.',
-      'Al empezar un mes nuevo se guarda el reporte del anterior, se suman los ingresos fijos, se descuentan los gastos fijos y avanzan las cuotas.',
+      'Al empezar un mes nuevo se guarda el reporte del anterior, se suman los ingresos fijos y los gastos fijos vuelven a quedar pendientes. Lo que no marcaste como pagado no se descuenta ni se acumula.',
       'Los gastos del mes arrancan de cero; los anteriores siguen en Estadísticas.',
     ],
   },

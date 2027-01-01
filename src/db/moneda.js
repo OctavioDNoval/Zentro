@@ -5,7 +5,7 @@ export const CASAS = ['blue', 'oficial', 'mep', 'ccl']
 
 export async function fetchCotizaciones() {
   try {
-    const res = await fetch(DOLAR_API)
+    const res = await fetch(DOLAR_API, { signal: AbortSignal.timeout?.(5000) })
     if (!res.ok) throw new Error('Error HTTP: ' + res.status)
     const data = await res.json()
     const cotizaciones = data.filter((d) => CASAS.includes(d.casa))
@@ -30,6 +30,13 @@ export async function obtenerCotizacionBlue() {
   const data = await fetchCotizaciones()
   const blue = data?.find((c) => c.casa === 'blue')
   return blue?.venta ?? null
+}
+
+// El blue de este momento: consulta la API y, si no hay conexión, usa la última
+// cotización guardada. null si no hay ninguna.
+export async function obtenerCotizacionBlueHoy() {
+  await fetchCotizaciones()
+  return (await db.cotizaciones.get('blue'))?.venta ?? null
 }
 
 export function convertirARS(monto, moneda, cotizacion) {
