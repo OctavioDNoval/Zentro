@@ -1,7 +1,7 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach } from 'vitest'
 import db from '../src/db/index.js'
 import { ejecutarCierreMensual, calcularReporte } from '../src/db/ciclo-mensual.js'
-import { crearGastoFijo, actualizarGastoFijo } from '../src/db/gastos-fijos.js'
+import { crearGastoFijo, actualizarGastoFijo, marcarGastoFijoPagado, gastosFijosDelMes } from '../src/db/gastos-fijos.js'
 import { crearIngresoFijo, crearGastoDiario, crearIngresoEfimero } from '../src/db/movimientos.js'
 import { fijarFecha, prepararCuenta, totalEnMano, registrosDelMes } from './helpers.js'
 
@@ -13,8 +13,10 @@ beforeEach(async () => {
 
 const pasarAEnero = () => fijarFecha('2027-01-01')
 
-describe('cierre de mes: aplicar fijos', () => {
-  it('al empezar el mes suma los ingresos fijos y descuenta los gastos fijos (ARS y USD)', async () => {
+const unico = async () => (await db.gastos_fijos.toArray())[0]
+
+describe('inicio de mes', () => {
+  it('suma los ingresos fijos y deja los gastos fijos pendientes, sin descontarlos', async () => {
     await crearIngresoFijo({ nombre: 'Sueldo', monto: 800000, diaCobro: 1 }, false)
     await crearGastoFijo({ nombre: 'Gimnasio', monto: 59000, moneda: 'ARS', tipo: 'suscripcion' }, false)
     await crearGastoFijo({ nombre: 'Netflix', monto: 10, moneda: 'USD', tipo: 'suscripcion' }, false)
@@ -22,42 +24,35 @@ describe('cierre de mes: aplicar fijos', () => {
     pasarAEnero()
     const r = await ejecutarCierreMensual()
 
-    expect(r).toMatchObject({ fijosAplicados: true, delta: 800000 - 59000 - 10000 })
-    expect(await totalEnMano()).toBe(1000000 + 731000)
+    expect(r).toMatchObject({ mesIniciado: true, delta: 800000 })
+    expect(await totalEnMano()).toBe(1800000)
     expect((await db.estado_cuenta.get(1)).mes_fijos_aplicado).toBe('2027-01')
-    expect(await registrosDelMes('2027-01')).toHaveLength(3)
+    expect(await registrosDelMes('2027-01')).toMatchObject([{ tipo: 'ingreso', monto_ars: 800000 }])
+    expect((await gastosFijosDelMes()).pendiente).toMatchObject({ cantidad: 2, total: 69000 })
   })
 
-  it('correrlo varias veces en el mismo mes no aplica nada dos veces', async () => {
-    await crearGastoFijo({ nombre: 'Gimnasio', monto: 59000, moneda: 'ARS', tipo: 'suscripcion' }, false)
+  it('un gasto fijo pagado en diciembre vuelve a estar pendiente en enero, con el monto editado', async () => {
+    await crearGastoFijo({ nombre: 'Gimnasio', monto: 59000, moneda: 'ARS', tipo: 'suscripcion' }, true)
+    await actualizarGastoFijo(await unico(), { nombre: 'Gimnasio', monto: 65000, moneda: 'ARS', tipo: 'suscripcion' })
+    expect(await totalEnMano()).toBe(941000)
+
+    pasarAEnero()
+    await ejecutarCierreMensual()
+    expect(await totalEnMano()).toBe(941000)
+    await marcarGastoFijoPagado((await unico()).id)
+    expect(await totalEnMano()).toBe(941000 - 65000)
+    // Diciembre queda con lo que se pagó de verdad
+    expect(await registrosDelMes('2026-12', 'gasto')).toMatchObject([{ monto_ars: 59000 }])
+  })
+
+  it('correrlo varias veces en el mismo mes no suma nada dos veces', async () => {
+    await crearIngresoFijo({ nombre: 'Sueldo', monto: 800000, diaCobro: 1 }, false)
     pasarAEnero()
     await ejecutarCierreMensual()
     await ejecutarCierreMensual()
     await Promise.all([ejecutarCierreMensual(), ejecutarCierreMensual()])
-    expect(await totalEnMano()).toBe(941000)
+    expect(await totalEnMano()).toBe(1800000)
     expect(await registrosDelMes('2027-01')).toHaveLength(1)
-  })
-
-  it('un gasto fijo editado se descuenta con el monto nuevo el mes siguiente (caso del gimnasio)', async () => {
-    await crearGastoFijo({ nombre: 'Gimnasio', monto: 59000, moneda: 'ARS', tipo: 'suscripcion' }, true)
-    const gym = (await db.gastos_fijos.toArray())[0]
-    await actualizarGastoFijo(gym, { nombre: 'Gimnasio', monto: 65000, moneda: 'ARS', tipo: 'suscripcion' })
-    expect(await totalEnMano()).toBe(941000)
-
-    pasarAEnero()
-    await ejecutarCierreMensual()
-    expect(await totalEnMano()).toBe(941000 - 65000)
-    expect(await registrosDelMes('2027-01', 'gasto')).toMatchObject([{ monto_ars: 65000 }])
-    // Diciembre queda con lo que se descontó de verdad
-    expect(await registrosDelMes('2026-12', 'gasto')).toMatchObject([{ monto_ars: 59000 }])
-  })
-
-  it('no vuelve a descontar un fijo cargado con "descontar ahora" en el mismo mes del cierre', async () => {
-    await db.estado_cuenta.update(1, { mes_fijos_aplicado: '2026-11' })
-    await crearGastoFijo({ nombre: 'Gimnasio', monto: 59000, moneda: 'ARS', tipo: 'suscripcion' }, true)
-    await ejecutarCierreMensual()
-    expect(await totalEnMano()).toBe(941000)
-    expect(await registrosDelMes('2026-12', 'gasto')).toHaveLength(1)
   })
 
   it('no vuelve a sumar un ingreso fijo ya cobrado este mes', async () => {
@@ -67,38 +62,31 @@ describe('cierre de mes: aplicar fijos', () => {
     expect(await totalEnMano()).toBe(1800000)
   })
 
-  it('sin cotización del dólar falla y no toca nada, para reintentar después', async () => {
+  it('con gastos en dólares y sin cotización el mes empieza igual', async () => {
+    await crearIngresoFijo({ nombre: 'Sueldo', monto: 800000, diaCobro: 1 }, false)
     await crearGastoFijo({ nombre: 'Netflix', monto: 10, moneda: 'USD', tipo: 'suscripcion' }, false)
     await db.cotizaciones.clear()
-    vi.spyOn(console, 'error').mockImplementation(() => {})
-    pasarAEnero()
-    await expect(ejecutarCierreMensual()).rejects.toThrow(/cotización/)
-    expect(await totalEnMano()).toBe(1000000)
-    expect((await db.estado_cuenta.get(1)).mes_fijos_aplicado).toBe('2026-12')
-  })
-})
-
-describe('cierre de mes: cuotas', () => {
-  it('cada mes paga una cuota y al pagar la última deja de descontarse', async () => {
-    await crearGastoFijo({ nombre: 'Heladera', monto: 50000, moneda: 'ARS', tipo: 'cuotas', totalCuotas: 2 }, true)
-    const id = (await db.gastos_fijos.toArray())[0].id
-    expect(await totalEnMano()).toBe(950000)
-
     pasarAEnero()
     await ejecutarCierreMensual()
-    expect(await db.gastos_fijos.get(id)).toMatchObject({ cuotas_pagadas: 2, activo: 0 })
-    expect(await totalEnMano()).toBe(900000)
+    expect(await totalEnMano()).toBe(1800000)
+  })
 
+  it('las cuotas que no se marcaron no avanzan ni se acumulan', async () => {
+    await crearGastoFijo({ nombre: 'Reloj', monto: 52000, moneda: 'ARS', tipo: 'cuotas', totalCuotas: 2 }, true)
+    pasarAEnero()
+    await ejecutarCierreMensual()
     fijarFecha('2027-02-01')
     await ejecutarCierreMensual()
-    expect(await totalEnMano()).toBe(900000)
+    expect(await unico()).toMatchObject({ cuotas_pagadas: 1, activo: 1 })
+    expect((await gastosFijosDelMes()).pendiente).toMatchObject({ cantidad: 1, total: 52000 })
+    expect(await totalEnMano()).toBe(948000)
   })
 
   it('cuotas completas que quedaron activas se dan por terminadas sin cobrar', async () => {
     await db.gastos_fijos.add({ nombre: 'Viejo', monto: 1000, moneda: 'ARS', tipo: 'cuotas', total_cuotas: 3, cuotas_pagadas: 3, activo: 1 })
     pasarAEnero()
     await ejecutarCierreMensual()
-    expect((await db.gastos_fijos.toArray())[0].activo).toBe(0)
+    expect((await unico()).activo).toBe(0)
     expect(await totalEnMano()).toBe(1000000)
   })
 })
@@ -144,11 +132,11 @@ describe('reportes mensuales', () => {
 })
 
 describe('cuenta nueva', () => {
-  it('la primera vez aplica los fijos del mes', async () => {
+  it('la primera vez deja los gastos fijos pendientes', async () => {
     await db.estado_cuenta.update(1, { mes_fijos_aplicado: null })
     await db.gastos_fijos.add({ nombre: 'Luz', monto: 30000, moneda: 'ARS', tipo: 'servicio', activo: 1, createdAt: '2026-12-10T10:00:00.000Z' })
     await ejecutarCierreMensual()
-    expect(await totalEnMano()).toBe(970000)
+    expect(await totalEnMano()).toBe(1000000)
     expect((await db.estado_cuenta.get(1)).mes_fijos_aplicado).toBe('2026-12')
   })
 })

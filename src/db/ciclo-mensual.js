@@ -245,156 +245,56 @@ async function migrarEstadoCierre() {
   })
 }
 
-async function aplicarFijosDelMes() {
+// Empieza el mes: suma los ingresos fijos. Los gastos fijos no se descuentan acá,
+// quedan pendientes hasta que se marcan como pagados (ver gastos-fijos.js).
+async function iniciarMes() {
   const mes = mesActualStr()
-  const estado = await db.estado_cuenta.get(1)
-  if (!estado) return { aplicado: false, delta: 0 }
-  if (estado.mes_fijos_aplicado === mes) return { aplicado: false, delta: 0 }
 
-  const [ingresos, gastos, cotizacion] = await Promise.all([
-    db.ingresos_fijos.where('activo').equals(1).toArray(),
-    db.gastos_fijos.where('activo').equals(1).toArray(),
-    obtenerCotizacionBlue(),
-  ])
+  return db.transaction('rw', db.ingresos_fijos, db.gastos_fijos, db.movimientos_fijos_mensuales, ...tablasTotal(), async () => {
+    const estado = await db.estado_cuenta.get(1)
+    if (!estado || estado.mes_fijos_aplicado === mes) return { aplicado: false, delta: 0 }
 
-  const gastosUSD = gastos.filter((gasto) => {
-    if (gasto.moneda !== 'USD') return false
-    if (gasto.tipo !== 'cuotas') return true
-    return numero(gasto.cuotas_pagadas) < numero(gasto.total_cuotas)
-  })
+    const ahora = new Date().toISOString()
+    let delta = 0
 
-  if (gastosUSD.length > 0 && !cotizacion) {
-    throw new Error('No hay cotización blue para aplicar gastos fijos en USD')
-  }
+    for (const ingreso of await db.ingresos_fijos.where('activo').equals(1).toArray()) {
+      const monto = numero(ingreso.monto)
+      if (ingreso.mes_aplicado === mes || monto <= 0) continue
+      const nombre = ingreso.nombre || 'Ingreso fijo'
 
-  const ahora = new Date().toISOString()
-  const snapshots = []
-  const ingresosActualizar = []
-  const gastosActualizar = []
-  let delta = 0
-
-  for (const ingreso of ingresos) {
-    if (ingreso.mes_aplicado === mes) continue
-
-    const monto = numero(ingreso.monto)
-    if (monto <= 0) continue
-
-    delta += monto
-    ingresosActualizar.push({ id: ingreso.id, mes_aplicado: mes })
-    snapshots.push({
-      mes,
-      tipo: 'ingreso',
-      referenciaId: ingreso.id,
-      nombre: ingreso.nombre || 'Ingreso fijo',
-      monto,
-      moneda: 'ARS',
-      monto_ars: monto,
-      cotizacion: 1,
-      origen: 'cierre',
-      createdAt: ahora,
-    })
-  }
-
-  const yaDescontados = new Set(
-    (await db.movimientos_fijos_mensuales.where('mes').equals(mes).toArray())
-      .filter((m) => m.tipo === 'gasto')
-      .map((m) => m.referenciaId),
-  )
-
-  for (const gasto of gastos) {
-    const pagadas = numero(gasto.cuotas_pagadas)
-    const totalCuotas = numero(gasto.total_cuotas)
+      await db.ingresos_fijos.update(ingreso.id, { mes_aplicado: mes })
+      await db.movimientos_fijos_mensuales.add({
+        mes, tipo: 'ingreso', referenciaId: ingreso.id, nombre, monto, moneda: 'ARS',
+        monto_ars: monto, cotizacion: 1, origen: 'cierre', createdAt: ahora,
+      })
+      await moverTotal(monto, `Inicio de mes: ingreso fijo ${nombre}`)
+      delta += monto
+    }
 
     // Cuotas ya completas que quedaron activas: se dan por terminadas
-    if (gasto.tipo === 'cuotas' && pagadas >= totalCuotas) {
-      gastosActualizar.push({ id: gasto.id, activo: 0 })
-      continue
-    }
-    // Cargado con "descontar ahora" en este mismo mes
-    if (yaDescontados.has(gasto.id)) continue
+    await db.gastos_fijos
+      .where('tipo').equals('cuotas')
+      .filter((g) => g.activo === 1 && numero(g.cuotas_pagadas) >= numero(g.total_cuotas))
+      .modify({ activo: 0 })
 
-    const monto = numero(gasto.monto)
-    if (monto <= 0) continue
-
-    const moneda = gasto.moneda || 'ARS'
-    if (moneda === 'USD' && !cotizacion) continue
-
-    const montoArs = convertirARS(monto, moneda, cotizacion)
-    delta -= montoArs
-
-    snapshots.push({
-      mes,
-      tipo: 'gasto',
-      referenciaId: gasto.id,
-      nombre: gasto.nombre || 'Gasto fijo',
-      monto,
-      moneda,
-      monto_ars: montoArs,
-      cotizacion: moneda === 'USD' ? cotizacion : 1,
-      cuotas_pagadas: gasto.tipo === 'cuotas' ? pagadas + 1 : null,
-      origen: 'cierre',
-      createdAt: ahora,
-    })
-
-    if (gasto.tipo === 'cuotas') {
-      const nuevasPagadas = pagadas + 1
-      gastosActualizar.push({
-        id: gasto.id,
-        cuotas_pagadas: nuevasPagadas,
-        ...(nuevasPagadas >= totalCuotas ? { activo: 0 } : {}),
-      })
-    }
-  }
-
-  let aplicadoTx = false
-
-  await db.transaction('rw', db.ingresos_fijos, db.gastos_fijos, db.movimientos_fijos_mensuales, ...tablasTotal(), async () => {
-    const estadoTx = await db.estado_cuenta.get(1)
-    if (estadoTx?.mes_fijos_aplicado === mes) return
-
-    for (const item of ingresosActualizar) {
-      await db.ingresos_fijos.update(item.id, { mes_aplicado: item.mes_aplicado })
-    }
-
-    for (const item of gastosActualizar) {
-      const { id, ...data } = item
-      await db.gastos_fijos.update(id, data)
-    }
-
-    if (snapshots.length > 0) {
-      await db.movimientos_fijos_mensuales.bulkAdd(snapshots)
-    }
-
-    // Una línea del historial por cada fijo aplicado
-    for (const s of snapshots) {
-      const esIngreso = s.tipo === 'ingreso'
-      const cuota = s.cuotas_pagadas ? ` (cuota ${s.cuotas_pagadas})` : ''
-      await moverTotal(esIngreso ? s.monto_ars : -s.monto_ars, `Inicio de mes: ${esIngreso ? 'ingreso fijo' : 'gasto fijo'} ${s.nombre}${cuota}`)
-    }
-
-    await db.estado_cuenta.update(1, {
-      mes_fijos_aplicado: mes,
-      updatedAt: new Date().toISOString(),
-    })
-    aplicadoTx = true
+    await db.estado_cuenta.update(1, { mes_fijos_aplicado: mes, updatedAt: ahora })
+    return { aplicado: true, delta }
   })
-
-  return { aplicado: aplicadoTx, delta: aplicadoTx ? delta : 0 }
 }
 
 async function ejecutarCierre() {
   const estado = await db.estado_cuenta.get(1)
-  if (!estado) return { reportesGenerados: 0, fijosAplicados: false, delta: 0 }
+  if (!estado) return { reportesGenerados: 0, mesIniciado: false, delta: 0 }
 
   await migrarEstadoCierre()
 
   const reportesGenerados = await generarReportesPendientes()
-  const fijos = await aplicarFijosDelMes()
+  const inicio = await iniciarMes()
 
   return {
     reportesGenerados,
-    fijosAplicados: fijos.aplicado,
-    delta: fijos.delta,
+    mesIniciado: inicio.aplicado,
+    delta: inicio.delta,
   }
 }
 

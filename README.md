@@ -64,7 +64,7 @@ src/
     estado-cuenta.js            ← Único punto que cambia el total + historial de cambios
     movimientos.js              ← Altas/ediciones que mueven el total (gastos, ingresos, ahorros)
     movimientos-ahorro.js       ← Registro de lo ahorrado/retirado por mes
-    gastos-fijos.js             ← Alta, edición y borrado de gastos fijos
+    gastos-fijos.js             ← Alta, edición, borrado y pago del mes de gastos fijos
     eliminar.js                 ← Borrados con confirmación y ajuste del total
     moneda.js                   ← Cotizaciones, conversión y formateo
     exportImport.js             ← Backup / restauración JSON
@@ -97,7 +97,7 @@ src/
 
 | Tabla | Índices | Descripción |
 |---|---|---|
-| `movimientos_fijos_mensuales` | `++id, mes, tipo, referenciaId` | Snapshots de ingresos/gastos fijos aplicados por mes |
+| `movimientos_fijos_mensuales` | `++id, mes, tipo, referenciaId` | Ingresos fijos sumados y gastos fijos pagados en cada mes |
 
 **v5**
 
@@ -111,6 +111,8 @@ src/
 |---|---|---|
 | `movimientos_ahorro` | `++id, mes` | Lo apartado del total para ahorrar (+) o devuelto al total (−) en cada mes |
 
+El diagrama completo, con campos y relaciones, está en [`Documentacion/DER.md`](Documentacion/DER.md).
+
 > **Versión de esquema:** Dexie v6. Las tablas anteriores se conservan y solo se agrega la nueva.
 
 ## Ciclo mensual automático
@@ -118,7 +120,9 @@ src/
 El cierre se ejecuta al abrir la app, al volver a ella y con un timer si queda abierta pasada la medianoche. Se separa en dos procesos:
 
 1. **Generar reportes pendientes**: calcula y guarda en `resumen_mensual` los ingresos, gastos y diferencia de cada mes faltante, desde el primer dato hasta el mes anterior. No borra movimientos y no modifica el total en mano.
-2. **Aplicar fijos del mes actual**: una sola vez por mes, suma ingresos fijos, resta gastos fijos, procesa cuotas y actualiza `estado_cuenta.total_en_mano`. Guarda un snapshot en `movimientos_fijos_mensuales`.
+2. **Iniciar el mes actual**: una sola vez por mes, suma los ingresos fijos a `estado_cuenta.total_en_mano` y guarda un registro de cada uno en `movimientos_fijos_mensuales`.
+
+Los **gastos fijos no se descuentan solos**: cada mes arrancan pendientes y bajan del total cuando se marcan como pagados, lo que crea su registro en `movimientos_fijos_mensuales`. "Pagado este mes" es tener registro del mes, así que no hay un campo que resetear.
 
 Los reportes incluyen ingresos/gastos fijos y diarios/únicos. La diferencia mensual es solo informativa: no se suma ni se resta al total. Los gastos e ingresos históricos se conservan en la base; las pantallas de movimientos solo muestran el mes actual.
 
@@ -128,14 +132,14 @@ Los reportes incluyen ingresos/gastos fijos y diarios/únicos. La diferencia men
 - Casas soportadas: `blue`, `oficial`, `mep`, `ccl`
 - Se guardan en caché en `cotizaciones`; si el fetch falla se usa la última copia
 - La página **Ahorros** refresca cada 5 minutos y permite actualizar manualmente
-- Los gastos fijos en USD se convierten a ARS con el **blue venta**
+- Los gastos fijos en USD se convierten a ARS con el **blue venta** del momento en que se marcan como pagados
 
 ## Navegación
 
 | Tab | Ruta | Contenido |
 |---|---|---|
 | Plantilla | `/` | Ingresos fijos + ingresos únicos, cards gastado/total, barra de gastos y alerta al 80% |
-| Gastos | `/gastos` | Gastos fijos activos + gastos diarios con búsqueda y swipe-to-delete |
+| Gastos | `/gastos` | Gastos fijos del mes con su tilde de pagado + gastos diarios con búsqueda y swipe-to-delete |
 | Ahorros | `/ahorros` | Cotizaciones USD + ahorros en ARS/USD y totales convertidos |
 | Dashboard | `/dashboard` | Reportes mensuales (ingresos, gastos, ahorrado y balance) |
 
@@ -172,8 +176,9 @@ corren solos en GitHub Actions en cada push y PR.
 | `fechas.test.js` | Etiquetas Hoy/Ayer, agrupado por día, fechas sin corrimiento de zona horaria |
 | `sugerencias.test.js` | Montos sugeridos según el concepto |
 | `movimientos.test.js` | Gastos diarios, ingresos variables y fijos, ahorros: cómo mueven el total en mano |
-| `gastos-fijos.test.js` | Alta (con y sin descontar ahora, USD, cuotas), edición y borrado de gastos fijos |
-| `ciclo-mensual.test.js` | Cierre de mes: aplicar fijos una sola vez, cuotas, reportes, sin cotización |
+| `gastos-fijos.test.js` | Alta, edición, borrado, marcar y desmarcar como pagado (USD, cuotas), pendiente del mes |
+| `gastos-pagados.test.jsx` | El tilde de pagado en la pantalla de Gastos |
+| `ciclo-mensual.test.js` | Inicio de mes: ingresos una sola vez, gastos fijos pendientes, cuotas, reportes |
 | `balance-ahorros.test.jsx` | Lo ahorrado se resta del balance de su mes; migración y respaldos viejos |
 | `historial.test.js` | Historial del total: cada operación deja su línea y la cadena explica el total |
 | `eliminar.test.js` | Borrar cada tipo de movimiento devuelve o descuenta lo correcto |
@@ -184,11 +189,13 @@ Reglas de datos que fijan los tests:
 - Lo que se carga o borra mueve el total en mano **al instante**.
 - Editar un ingreso variable ajusta el total **por la diferencia**.
 - Editar el monto de un **fijo ya aplicado este mes** no toca el total: el monto nuevo rige desde el mes que viene.
-- Cada fijo se aplica **una sola vez por mes**, aunque el cierre corra varias veces.
+- Cada fijo se suma o se paga **una sola vez por mes**, aunque el cierre corra varias veces.
 - Todo cambio del total en mano deja una línea en `historial_total` (qué lo movió, cuánto, en cuánto
   quedó). La suma de las líneas explica el total peso por peso.
-- Un fijo pendiente puede marcarse "ya lo pagué este mes": se descuenta ahora y el mes que viene
-  vuelve a descontarse normal.
+- Un gasto fijo baja del total **solo cuando se marca como pagado**. Desmarcarlo devuelve lo descontado
+  y retrocede la cuota. Solo se puede en el mes en curso.
+- Lo que no se marcó en el mes no se descuenta, no se acumula y no avanza cuotas.
+- La última cuota pagada queda a la vista hasta fin de mes.
 - Lo que se aparta del total para ahorrar **se resta del balance del mes** en que se apartó, sin contar
   como gasto. Si vuelve al total, suma en el mes en que vuelve: los meses cerrados no cambian.
 - Los ahorros en dólares nunca se descuentan del total en pesos: la cotización de la API puede no
@@ -198,5 +205,5 @@ Reglas de datos que fijan los tests:
   puede pasarse a otro mes ni a una fecha futura.
 
 Fuera de alcance: si la app no se abre durante uno o más meses completos se considera abandono. Al
-volver se aplican los fijos del mes actual, no los de los meses que no se abrió.
+volver se suman los ingresos fijos del mes actual, no los de los meses que no se abrió.
 

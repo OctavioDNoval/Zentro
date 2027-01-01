@@ -27,7 +27,7 @@ export function useCierreMensual() {
     const ejecutar = async () => {
       try {
         const resultado = await ejecutarCierreMensual()
-        if (!cancelado && (resultado.reportesGenerados > 0 || resultado.fijosAplicados)) {
+        if (!cancelado && (resultado.reportesGenerados > 0 || resultado.mesIniciado)) {
           window.dispatchEvent(new CustomEvent('zentro:data-changed'))
         }
       } catch (err) {

@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import db from '../src/db/index.js'
 import { moverTotal } from '../src/db/estado-cuenta.js'
 import { crearGastoDiario, crearIngresoEfimero, actualizarIngresoEfimero, crearIngresoFijo, crearAhorro, actualizarAhorro } from '../src/db/movimientos.js'
-import { crearGastoFijo, borrarGastoFijo, descontarGastoFijoAhora } from '../src/db/gastos-fijos.js'
+import { crearGastoFijo, borrarGastoFijo, marcarGastoFijoPagado, desmarcarGastoFijoPagado } from '../src/db/gastos-fijos.js'
 import { ejecutarCierreMensual } from '../src/db/ciclo-mensual.js'
 import { eliminarGastoDiario } from '../src/db/eliminar.js'
 import { importarDatos } from '../src/db/exportImport.js'
@@ -45,7 +45,7 @@ describe('historial del total', () => {
     await crearGastoFijo({ nombre: 'Gimnasio', monto: 59000, moneda: 'ARS', tipo: 'suscripcion' }, true)
     await borrarGastoFijo((await db.gastos_fijos.toArray())[0])
     await crearGastoFijo({ nombre: 'Gimnasio', monto: 65000, moneda: 'ARS', tipo: 'suscripcion' }, false)
-    await descontarGastoFijoAhora((await db.gastos_fijos.toArray())[0])
+    await marcarGastoFijoPagado((await db.gastos_fijos.toArray())[0].id)
     await eliminarGastoDiario(await db.gastos_diarios.get(gasto))
 
     const filas = await verificarCadena(100000)
@@ -56,27 +56,29 @@ describe('historial del total', () => {
       'Ingreso fijo: Sueldo (sumado al cargarlo)',
       'Ahorro: Plazo fijo',
       'Editaste el ahorro Plazo fijo: deja de descontarse del total',
-      'Gasto fijo: Gimnasio (descontado al cargarlo)',
+      'Gasto fijo: Gimnasio (pagado al cargarlo)',
       'Borraste el gasto fijo Gimnasio: vuelve lo descontado este mes',
-      'Gasto fijo: Gimnasio (marcado como pagado este mes)',
+      'Gasto fijo: Gimnasio (pagado)',
       'Borraste el gasto Súper: vuelve al total',
     ])
     // El caso del gimnasio queda a la vista: se descontó, volvió y se volvió a descontar
     expect(filas.filter((f) => f.descripcion.includes('Gimnasio')).map((f) => f.delta)).toEqual([-59000, 59000, -65000])
   })
 
-  it('el inicio de mes deja una línea por cada fijo aplicado', async () => {
+  it('el inicio de mes deja una línea por ingreso fijo, y cada pago la suya', async () => {
     await crearIngresoFijo({ nombre: 'Sueldo', monto: 600000, diaCobro: 1 }, false)
-    await crearGastoFijo({ nombre: 'Netflix', monto: 10, moneda: 'USD', tipo: 'suscripcion' }, false)
     await crearGastoFijo({ nombre: 'Reloj', monto: 52000, moneda: 'ARS', tipo: 'cuotas', totalCuotas: 2 }, false)
+    const { id } = (await db.gastos_fijos.toArray())[0]
     fijarFecha('2027-01-01')
     await ejecutarCierreMensual()
+    await marcarGastoFijoPagado(id)
+    await desmarcarGastoFijoPagado(id)
 
     const filas = await verificarCadena(100000)
     expect(filas.map((f) => [f.descripcion, f.delta])).toEqual([
       ['Inicio de mes: ingreso fijo Sueldo', 600000],
-      ['Inicio de mes: gasto fijo Netflix', -10000],
-      ['Inicio de mes: gasto fijo Reloj (cuota 1)', -52000],
+      ['Gasto fijo: Reloj (pagado, cuota 1/2)', -52000],
+      ['Desmarcaste el gasto fijo Reloj: vuelve al total', 52000],
     ])
   })
 
